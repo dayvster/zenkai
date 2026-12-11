@@ -42,6 +42,12 @@ pub const help =
     \\  --window-switcher         Start in window switcher mode (windows preloaded)
     \\  --no-window-switcher      Disable the built-in win: window search
     \\  --plugin=NAME             Only load the specified plugin (may be repeated)
+    \\  --search [TERM]           List plugins in the plugin index
+    \\  --install NAME            Install plugins from the plugin index (may name several)
+    \\  --uninstall NAME          Remove plugins installed with --install
+    \\  --update                  Update plugins installed with --install
+    \\  --installed               List plugins installed with --install
+    \\  --index=URL|PATH          Plugin index to use (HTTPS URL or local file)
     \\  --run                     Windows: open Run mode and execute the typed command
     \\  --dmenu                   Pick from lines on stdin and print the choice (exit 1 if cancelled)
     \\  --prompt=TEXT             Placeholder text for the search field, e.g. with --dmenu

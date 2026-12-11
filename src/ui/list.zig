@@ -552,6 +552,8 @@ pub const List = struct {
     placeholder_icon: QIcon,
     after_first_paint: ?*const fn () void = null,
     on_query_requested: ?*const fn ([]const u8) void = null,
+    /// Applies queued plugin view ops (window.zig).
+    after_plugin_hook: ?*const fn () void = null,
     /// Set by --dmenu: picking an entry hands over its text instead of launching it, and
     /// picking with nothing to pick hands over null, meaning the typed text.
     on_pick: ?*const fn (?[]const u8) void = null,
@@ -846,6 +848,8 @@ pub const List = struct {
                 const plugin_result = &self.plugin_results.items[plugin_result_index];
                 if (self.plugin_manager) |plugin_manager| {
                     plugin_manager.handleSelect(plugin_result);
+                    if (self.after_plugin_hook) |hook| hook();
+                    if (plugin_manager.view_opened) return;
                     if (self.applyPluginQuery(plugin_manager)) return;
                     if (plugin_result.result_type == .NoReturn and !plugin_manager.close_requested) return;
                 }
@@ -928,6 +932,8 @@ pub const List = struct {
             if (entry != .plugin) return;
             const manager = self.plugin_manager orelse return;
             manager.handleAction(&self.plugin_results.items[entry.plugin], id);
+            if (self.after_plugin_hook) |hook| hook();
+            if (manager.view_opened) return;
             if (self.applyPluginQuery(manager)) return;
             if (manager.close_requested) animation.animateFadeOutAndClose();
             return;

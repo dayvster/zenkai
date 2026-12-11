@@ -1,0 +1,8 @@
+{
+    "name": "showcase",
+    "version": "1.0.0",
+    "main": "main.lua",
+    "description": "Every plugin view: detail, list, grid and form, plus toasts. Type demo:",
+    "author": "zenkai",
+    "activation_prefixes": ["demo:"]
+}

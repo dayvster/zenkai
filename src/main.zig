@@ -271,6 +271,7 @@ test {
     }
     std.testing.refAllDecls(@import("ui/list.zig"));
     std.testing.refAllDecls(@import("ui/window.zig"));
+    std.testing.refAllDecls(@import("plugin_cli.zig"));
     std.testing.refAllDecls(@import("ui/action_menu.zig"));
     std.testing.refAllDecls(@import("ui/browser_actions.zig"));
     std.testing.refAllDecls(@import("ui/http.zig"));
@@ -284,6 +285,10 @@ test {
 
 pub fn main(init: std.process.Init) !void {
     benchmark.entry_ns = debug.monotonicNs();
+    {
+        const argv = try init.minimal.args.toSlice(init.arena.allocator());
+        if (@import("plugin_cli.zig").run(init.gpa, init.io, argv[1..])) return;
+    }
     const startup = try serviceStartup(init);
     if (startup == .done) return;
 

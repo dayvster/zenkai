@@ -99,10 +99,12 @@ pub const Action = struct {
 };
 
 fn onOpen(_: QAction) callconv(.c) void {
+    if (@import("plugin_views.zig").active()) return @import("plugin_views.zig").enter();
     g_app_list.launchSelected();
 }
 
 fn onActions(_: QAction) callconv(.c) void {
+    if (@import("plugin_views.zig").active()) return @import("plugin_views.zig").showActions();
     @import("action_menu.zig").show(g_app_list, g_bar.parent);
 }
 

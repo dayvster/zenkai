@@ -42,10 +42,14 @@ const sandbox = @import("sandbox.zig");
 const loader = @import("loader.zig");
 const filesystem = @import("filesystem.zig");
 pub const files = filesystem;
+pub const views = @import("views.zig");
+pub const registry = @import("registry.zig");
 
 test {
     std.testing.refAllDecls(utils.app_icons);
     std.testing.refAllDecls(filesystem);
+    std.testing.refAllDecls(views);
+    std.testing.refAllDecls(registry);
 }
 
 pub const Manifest = types.Manifest;
@@ -603,6 +607,84 @@ fn loadPluginConfig(self: *PluginManager, L: *lua.lua_State, plugins_base_dir: [
     _ = tryLoadPluginConfig(self, L, plugin_config_path, plugin_name);
 }
 
+
+// View calls are queued and applied after the hook returns.
+
+pub const ViewOp = union(enum) {
+    push: *views.View,
+    replace: *views.View,
+    pop,
+    toast: struct { text: []u8, style: views.Toast },
+};
+
+fn queueView(L: *lua.lua_State, replace: bool) c_int {
+    const pm = g_active_manager;
+    // Queries can't open views.
+    if (g_active_results != null or lua.lua_type(L, 1) != lua.LUA_TTABLE) {
+        lua.lua_pushboolean(L, 0);
+        return 1;
+    }
+    const view = views.parse(pm.allocator, L, 1) catch |err| {
+        utils.log.info("plugin view rejected: {}", .{err});
+        lua.lua_pushnil(L);
+        const message = switch (err) {
+            error.UnknownKind => "type must be list, grid, detail or form",
+            else => "invalid view",
+        };
+        _ = lua.lua_pushlstring(L, message.ptr, message.len);
+        return 2;
+    };
+    pm.next_view_slot += 1;
+    view.slot = pm.next_view_slot;
+    view.plugin_index = g_active_plugin_index;
+    views.store(L, 1, view.slot);
+    pm.view_ops.append(pm.allocator, if (replace) .{ .replace = view } else .{ .push = view }) catch {
+        views.release(L, view.slot);
+        view.deinit(pm.allocator);
+        lua.lua_pushboolean(L, 0);
+        return 1;
+    };
+    pm.view_opened = true;
+    lua.lua_pushboolean(L, 1);
+    return 1;
+}
+
+/// api.push_view(view): Esc goes back.
+fn apiPushView(L: *lua.lua_State) callconv(.c) c_int {
+    return queueView(L, false);
+}
+
+/// api.replace_view(view): swaps the top view, or opens one if none is open.
+fn apiReplaceView(L: *lua.lua_State) callconv(.c) c_int {
+    return queueView(L, true);
+}
+
+fn apiPopView(_: *lua.lua_State) callconv(.c) c_int {
+    const pm = g_active_manager;
+    pm.view_ops.append(pm.allocator, .pop) catch {};
+    return 0;
+}
+
+/// api.toast(text, style): style is "info" (default), "success" or "failure".
+fn apiToast(L: *lua.lua_State) callconv(.c) c_int {
+    const pm = g_active_manager;
+    var len: usize = 0;
+    const raw = lua.lua_tolstring(L, 1, &len) orelse return 0;
+    const style_name = if (lua.lua_tostring(L, 2)) |s| std.mem.span(s) else "info";
+    const style: views.Toast = if (std.mem.eql(u8, style_name, "error")) .failure else std.meta.stringToEnum(views.Toast, style_name) orelse .info;
+    const text = pm.allocator.dupe(u8, raw[0..@min(len, 512)]) catch return 0;
+    pm.view_ops.append(pm.allocator, .{ .toast = .{ .text = text, .style = style } }) catch pm.allocator.free(text);
+    return 0;
+}
+
+pub fn freeViewOp(allocator: std.mem.Allocator, op: ViewOp) void {
+    switch (op) {
+        .push, .replace => |view| view.deinit(allocator),
+        .pop => {},
+        .toast => |toast| allocator.free(toast.text),
+    }
+}
+
 fn setupAPI(L: *lua.lua_State) void {
     lua.lua_newtable(L);
     pushLuaStrField(L, "platform", @tagName(builtin.os.tag));
@@ -652,6 +734,14 @@ fn setupAPI(L: *lua.lua_State) void {
     lua.lua_setfield(L, -2, "clipboard_history");
     lua.lua_pushcfunction(L, apiClipboardEdit);
     lua.lua_setfield(L, -2, "clipboard_edit");
+    lua.lua_pushcfunction(L, apiPushView);
+    lua.lua_setfield(L, -2, "push_view");
+    lua.lua_pushcfunction(L, apiReplaceView);
+    lua.lua_setfield(L, -2, "replace_view");
+    lua.lua_pushcfunction(L, apiPopView);
+    lua.lua_setfield(L, -2, "pop_view");
+    lua.lua_pushcfunction(L, apiToast);
+    lua.lua_setfield(L, -2, "toast");
     lua.lua_setglobal(L, "api");
 }
 
@@ -831,6 +921,10 @@ pub const PluginManager = struct {
 
     close_requested: bool = false,
     pending_query: ?[]u8 = null,
+    view_ops: std.ArrayList(ViewOp) = .empty,
+    /// Keeps the launcher open after the hook that set it.
+    view_opened: bool = false,
+    next_view_slot: i64 = 0,
     pending: std.ArrayList(PendingPlugin) = .empty,
     plugin_filter: []const []const u8 = &.{},
     // From the config's disabled_plugins; ignored when --plugin names plugins explicitly.
@@ -876,6 +970,8 @@ pub const PluginManager = struct {
         g_active_manager = self;
         self.dispatchClose();
         self.dispatchShutdown();
+        for (self.view_ops.items) |op| freeViewOp(self.allocator, op);
+        self.view_ops.deinit(self.allocator);
         for (self.plugins.items) |plugin| {
             lua.lua_close(plugin.state);
             self.allocator.free(plugin.manifest.name);
@@ -923,7 +1019,7 @@ pub const PluginManager = struct {
         for (dirs) |dir_path| scanPluginDir(self, io, dir_path, plugin_filter);
     }
 
-    fn loadPlugin(self: *PluginManager, plugins_base_dir: []const u8, dir_name: []const u8, allow_lazy: bool) void {
+    pub fn loadPlugin(self: *PluginManager, plugins_base_dir: []const u8, dir_name: []const u8, allow_lazy: bool) void {
         var tracked = struct {
             name: ?[]const u8 = null,
             main: ?[]const u8 = null,
@@ -1108,9 +1204,40 @@ pub const PluginManager = struct {
         self.dispatchResults(out_results.items.len);
     }
 
+    /// Caller owns the ops; pass each view to `releaseView` once it's off screen.
+    pub fn takeViewOps(self: *PluginManager) []ViewOp {
+        return self.view_ops.toOwnedSlice(self.allocator) catch &.{};
+    }
+
+    pub fn releaseView(self: *PluginManager, view: *views.View) void {
+        if (view.plugin_index < self.plugins.items.len) views.release(self.plugins.items[view.plugin_index].state, view.slot);
+        view.deinit(self.allocator);
+    }
+
+    pub fn viewEvent(self: *PluginManager, view: *const views.View, event: views.Event) void {
+        setActiveManager(self);
+        self.close_requested = false;
+        self.view_opened = false;
+        if (view.plugin_index >= self.plugins.items.len) return;
+        const plugin = &self.plugins.items[view.plugin_index];
+        const L = plugin.state;
+        const top = lua.lua_gettop(L);
+        defer lua.lua_settop(L, top);
+        g_active_plugin_index = view.plugin_index;
+        const handling = event != .search;
+        if (handling) self.handling_action = true;
+        defer if (handling) {
+            self.handling_action = false;
+        };
+        const argument_count = views.prepare(L, view.slot, event) orelse return;
+        sandbox.callPluginMethod(plugin, argument_count, "view error");
+        self.flushOpenUrl();
+    }
+
     pub fn handleSelect(self: *PluginManager, result: *const PluginResult) void {
         setActiveManager(self);
         self.close_requested = false;
+        self.view_opened = false;
         switch (result.result_type) {
             .NoReturn => {},
             .ExecCmd => {
@@ -1181,6 +1308,7 @@ pub const PluginManager = struct {
         defer self.handling_action = false;
         setActiveManager(self);
         self.close_requested = false;
+        self.view_opened = false;
         const plugin = &self.plugins.items[result.plugin_index];
         if (!plugin.hooks.contains(.on_action)) return;
         _ = lua.lua_getglobal(plugin.state, "on_action");
@@ -1990,4 +2118,118 @@ test "files plugin browses native paths and dispatches actions without shell par
     pm.queryAll(partial, &results);
     try std.testing.expectEqualStrings("a space & quote'.txt", results.items[1].title);
     try runLuaTest(L, "local ok, message = api.open_path(fixture_root .. '/missing-file'); assert(ok == nil and message ~= nil)");
+}
+
+test "plugin views are copied, queued and call back into Lua" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "views");
+    try tmp.dir.writeFile(io, .{ .sub_path = "views/manifest.json", .data =
+        \\{"name":"views","main":"main.lua"}
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "views/main.lua", .data =
+        \\log = {}
+        \\function on_query(q)
+        \\  -- A query can list results but not open views.
+        \\  assert(api.push_view({ type = "detail" }) == false)
+        \\  api.add_result("open", "", "", "NoReturn")
+        \\end
+        \\function on_open(id)
+        \\  assert(api.push_view({
+        \\    type = "list", title = "Pick", columns = 99,
+        \\    items = {
+        \\      { title = "One", subtitle = "first", keywords = "uno", detail = "# One",
+        \\        on_select = function(item) log[#log + 1] = "select " .. item.title end,
+        \\        actions = { { title = "Copy", icon = "edit-copy", run = function(item) log[#log + 1] = "copy " .. item.title end } } },
+        \\      { title = "Two", actions = { { title = "Only", run = function() log[#log + 1] = "only" end } } },
+        \\    },
+        \\    actions = { { title = "Refresh", run = function() log[#log + 1] = "refresh"; api.pop_view() end } },
+        \\  }))
+        \\  local ok, message = api.push_view({ type = "carousel" })
+        \\  assert(ok == nil and message:find("type must be"))
+        \\  api.push_view({ type = "form", submit = "Save", fields = {
+        \\    { id = "name", label = "Name", required = true, value = "x" },
+        \\    { id = "kind", options = { "a", { value = "b", title = "Bee" } }, value = "b" },
+        \\    { id = "on", type = "checkbox", value = true },
+        \\  }, on_submit = function(values)
+        \\    log[#log + 1] = "submit " .. values.name .. " " .. values.kind .. " " .. tostring(values.on)
+        \\    api.toast("Saved", "success")
+        \\  end })
+        \\end
+    });
+    const base = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(base);
+    var pm = PluginManager.init(a);
+    defer pm.deinit();
+    pm.initialized = true;
+    pm.loadPlugin(base, "views", true);
+
+    var results: std.ArrayList(PluginResult) = .empty;
+    defer {
+        for (results.items) |*r| r.deinit(a);
+        results.deinit(a);
+    }
+    pm.queryAll("anything", &results);
+    try std.testing.expectEqual(@as(usize, 0), pm.view_ops.items.len);
+    pm.handleSelect(&results.items[0]);
+    try std.testing.expect(pm.view_opened);
+
+    const ops = pm.takeViewOps();
+    defer a.free(ops);
+    try std.testing.expectEqual(@as(usize, 2), ops.len);
+    const list = ops[0].push;
+    defer pm.releaseView(list);
+    const form = ops[1].push;
+    defer pm.releaseView(form);
+
+    try std.testing.expectEqual(views.Kind.list, list.kind);
+    try std.testing.expectEqual(@as(u8, 12), list.columns);
+    try std.testing.expectEqual(@as(usize, 2), list.items.len);
+    try std.testing.expectEqualStrings("first", list.items[0].subtitle);
+    try std.testing.expectEqualStrings("# One", list.items[0].detail.?);
+    try std.testing.expect(list.items[0].selectable and !list.items[1].selectable);
+    try std.testing.expectEqualStrings("edit-copy", list.items[0].actions[0].icon);
+    try std.testing.expect(views.View.itemMatches(list.items[0], "UNO"));
+
+    try std.testing.expectEqual(views.Kind.form, form.kind);
+    try std.testing.expectEqualStrings("Save", form.submit_title);
+    try std.testing.expect(form.fields[0].required);
+    try std.testing.expectEqual(views.FieldKind.dropdown, form.fields[1].kind);
+    try std.testing.expectEqualStrings("Bee", form.fields[1].options[1].title);
+    try std.testing.expectEqual(views.FieldKind.checkbox, form.fields[2].kind);
+    try std.testing.expect(form.fields[2].checked);
+
+    pm.viewEvent(list, .{ .select = 0 });
+    pm.viewEvent(list, .{ .item_action = .{ .item = 0, .action = 0 } });
+    // An item without on_select runs its first action.
+    pm.viewEvent(list, .{ .select = 1 });
+    pm.viewEvent(list, .{ .action = 0 });
+    pm.viewEvent(list, .{ .select = 9 }); // out of range: nothing happens
+    pm.viewEvent(form, .{ .submit = &.{
+        .{ .id = "name", .text = "Note" },
+        .{ .id = "kind", .text = "b" },
+        .{ .id = "on", .checked = true, .is_bool = true },
+    } });
+
+    const after = pm.takeViewOps();
+    defer {
+        for (after) |op| freeViewOp(a, op);
+        a.free(after);
+    }
+    try std.testing.expectEqual(@as(usize, 2), after.len);
+    try std.testing.expect(after[0] == .pop);
+    try std.testing.expectEqualStrings("Saved", after[1].toast.text);
+    try std.testing.expectEqual(views.Toast.success, after[1].toast.style);
+
+    const L = pm.plugins.items[0].state;
+    try runLuaTest(L,
+        \\assert(#log == 5, #log)
+        \\assert(log[1] == "select One")
+        \\assert(log[2] == "copy One")
+        \\assert(log[3] == "only")
+        \\assert(log[4] == "refresh")
+        \\assert(log[5] == "submit Note b true")
+    );
 }

@@ -519,6 +519,132 @@ end
 
 See `external/plugins/calculator/` for a full working example.
 
+### Plugin views
+
+A plugin can open a view on top of the launcher instead of only adding results. Call
+`api.push_view(view)` from `on_open`, `on_action`, `on_idle` or another view's callback (not
+from `on_query`). Esc goes back one view, and from the first one back to the launcher's list.
+The search bar filters list and grid views; Ctrl+K lists the actions of the selected item and the
+view, and Ctrl+1 … Ctrl+0 run them. Existing plugins keep working as they are.
+
+```lua
+api.push_view(view)     -- open a view on top
+api.replace_view(view)  -- swap the top view of this plugin for a new one (e.g. once data arrives)
+api.pop_view()          -- go back one view
+api.toast(text, style)  -- a short message; style is "info" (default), "success" or "failure"
+```
+
+A view is a table. `type` is `"detail"`, `"list"`, `"grid"` or `"form"`; `title` and
+`placeholder` set the search bar's placeholder. Callbacks are ordinary Lua functions in the
+table. The view is copied when it's opened, so change the table and call `api.replace_view`
+to update what's shown.
+
+```lua
+-- Markdown with a metadata column. Enter runs the first action.
+api.push_view({
+  type = "detail",
+  markdown = "# Title\n\nSome **Markdown**, tables and `code`.",
+  metadata = { { label = "Size", value = "12 KB" } },
+  actions = { { title = "Copy", icon = "edit-copy", run = function() api.copy_text("…") end } },
+})
+
+-- A list. `detail` (Markdown) shows a pane beside it for the selected item. Enter calls
+-- on_select(item), or the item's first action. `keywords` are searched too.
+api.push_view({
+  type = "list",
+  placeholder = "Filter issues",
+  items = {
+    { title = "Fix login", subtitle = "#42", icon = "dialog-warning", keywords = "auth",
+      detail = "# Fix login\n…",
+      on_select = function(item) api.push_view({ type = "detail", markdown = "# " .. item.title }) end,
+      actions = { { title = "Copy number", run = function(item) api.copy_text(item.subtitle) end } } },
+  },
+  -- Optional: filter yourself (e.g. call an API) instead of the built-in filter.
+  -- on_search = function(text) ... api.replace_view(...) end,
+})
+
+-- A grid of tiles. Each tile has an `icon`, a `glyph` (emoji or symbol) or a `color` swatch.
+api.push_view({
+  type = "grid", columns = 6,
+  items = { { title = "fire", glyph = "🔥", on_select = function() api.copy_text("🔥") end },
+            { title = "Blue", color = "#0090ff" } },
+})
+
+-- A form. Enter submits (in a text area it adds a line; Ctrl+Enter submits from anywhere).
+-- Required fields must be filled first.
+api.push_view({
+  type = "form", submit = "Create",
+  fields = {
+    { id = "title", label = "Title", required = true, placeholder = "What is it about?" },
+    { id = "body", type = "textarea", label = "Notes" },
+    { id = "token", type = "password", label = "Token" },
+    { id = "folder", type = "dropdown", label = "Folder", value = "work",
+      options = { "personal", { value = "work", title = "Work" } } },
+    { id = "pin", type = "checkbox", label = "Pin", placeholder = "Keep it at the top", value = false },
+  },
+  on_submit = function(values) -- { title = "…", body = "…", token = "…", folder = "work", pin = false }
+    api.toast("Created " .. values.title, "success")
+    api.pop_view()
+  end,
+})
+```
+
+A form also covers arguments: a result whose `on_open` pushes a small form asks for its inputs
+before it runs. [`examples/plugins/showcase`](examples/plugins/showcase/main.lua) uses every view;
+copy it into your plugin folder and type `demo:`.
+
+### Installing plugins from the index
+
+Plugins can be installed from a plugin index with one command:
+
+```sh
+zenkai --search [term]      # list plugins in the index
+zenkai --install NAME       # download and install (several names work too)
+zenkai --update             # reinstall installed plugins whose version changed in the index
+zenkai --installed          # list plugins installed this way
+zenkai --uninstall NAME     # remove one
+```
+
+Plugins are installed into your user plugin folder (`%APPDATA%\zenkai\plugins` on Windows,
+`~/.local/share/zenkai/plugins` elsewhere) and load the next time zenkai opens. On Windows,
+zenkai is a GUI program, so PowerShell doesn't wait for it: add `| Out-Host` to see the output
+before the prompt returns.
+
+The default index is `index.json` in the
+[zenkai-plugins](https://github.com/dayvster/zenkai-plugins) repository; `--index=URL` or
+`--index=path\to\index.json` uses another one. Only HTTPS URLs and local files are accepted.
+Each plugin in the index lists its files with their SHA-256, and nothing is installed unless every
+file matches and its `manifest.json` has the plugin's name. The hashes prove the files are the
+ones the index lists, not that the code is safe: installed plugins run in the same Lua sandbox as
+the bundled ones, so only install plugins you trust. `--uninstall` and `--update` only touch
+plugins that `--install` put there, never one you copied in yourself.
+
+An index looks like this; `base` is a folder URL, or a path relative to the index:
+
+```json
+{
+  "version": 1,
+  "plugins": [
+    {
+      "name": "showcase",
+      "version": "1.0.0",
+      "description": "Every plugin view",
+      "author": "zenkai",
+      "platforms": ["linux", "windows", "macos"],
+      "base": "plugins/showcase/",
+      "files": [
+        { "path": "manifest.json", "sha256": "a71bd172…" },
+        { "path": "main.lua", "sha256": "a9c238e2…" }
+      ]
+    }
+  ]
+}
+```
+
+To publish a registry, put each plugin in `plugins/<name>/` of a repository and run
+`zig build plugin-index -- <repository folder>`, which writes `index.json` with every file's
+hash from the plugins' manifests. `platforms` is optional; without it a plugin is offered everywhere.
+
 ### Productivity plugins
 
 These use the same Lua hooks and plugin configuration as the other bundled
