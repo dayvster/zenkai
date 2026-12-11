@@ -440,7 +440,7 @@ Prints everything you can pass and bails out.
 ./zig-out/bin/zenkai --debug --theme-reloader --theme=./my-theme.qss
 
 # Low memory mode (Nvidia or otherwise)
-./zenkai.sh
+zig build run-light
 
 # Plugin-only mode, no desktop apps
 ./zig-out/bin/zenkai --no-dapps --plugin=calculator
@@ -451,7 +451,11 @@ Prints everything you can pass and bails out.
 
 ### Lower memory usage
 
-On Nvidia or if you just want a lighter footprint, the included `zenkai.sh` wrapper sets some environment variables that bring RAM down to 20-50MB.
+On Nvidia or if you just want a lighter footprint, `zig build run-light` starts zenkai with a few environment variables that bring RAM down to 20-50MB. To get the same for an installed zenkai, set them yourself, for example in your launcher key binding:
+
+```bash
+QT_STYLE_OVERRIDE=fusion QT_ACCESSIBILITY=0 __GLX_VENDOR_LIBRARY_NAME=none zenkai
+```
 
 ### Plugins
 

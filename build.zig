@@ -309,6 +309,17 @@ pub fn build(b: *std.Build) !void {
 
     run_cmd.addPassthruArgs();
 
+    // Low memory mode, which used to be zenkai.sh: the Fusion style, no accessibility bridge
+    // and no GLX vendor library keep RAM around 20-50MB, which helps most on Nvidia.
+    const run_light_step = b.step("run-light", "Run the app in low memory mode");
+    const run_light_cmd = b.addRunArtifact(exe);
+    run_light_cmd.setEnvironmentVariable("QT_STYLE_OVERRIDE", "fusion");
+    run_light_cmd.setEnvironmentVariable("QT_ACCESSIBILITY", "0");
+    run_light_cmd.setEnvironmentVariable("__GLX_VENDOR_LIBRARY_NAME", "none");
+    run_light_cmd.step.dependOn(b.getInstallStep());
+    run_light_cmd.addPassthruArgs();
+    run_light_step.dependOn(&run_light_cmd.step);
+
     const check_step = b.step("check", "Check code compiles");
     check_step.dependOn(&exe.step);
 
