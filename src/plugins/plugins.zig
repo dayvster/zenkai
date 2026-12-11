@@ -608,8 +608,7 @@ fn loadPluginConfig(self: *PluginManager, L: *lua.lua_State, plugins_base_dir: [
 }
 
 
-// Views (views.zig). Each call queues an operation; the launcher applies the queue when the
-// hook that made it returns, so a callback never replaces the view it is running from.
+// View calls are queued and applied after the hook returns.
 
 pub const ViewOp = union(enum) {
     push: *views.View,
@@ -620,7 +619,7 @@ pub const ViewOp = union(enum) {
 
 fn queueView(L: *lua.lua_State, replace: bool) c_int {
     const pm = g_active_manager;
-    // A query only lists results; it can't open anything.
+    // Queries can't open views.
     if (g_active_results != null or lua.lua_type(L, 1) != lua.LUA_TTABLE) {
         lua.lua_pushboolean(L, 0);
         return 1;
@@ -650,25 +649,23 @@ fn queueView(L: *lua.lua_State, replace: bool) c_int {
     return 1;
 }
 
-/// api.push_view(view) opens a view on top of the current one; Esc goes back.
+/// api.push_view(view): Esc goes back.
 fn apiPushView(L: *lua.lua_State) callconv(.c) c_int {
     return queueView(L, false);
 }
 
-/// api.replace_view(view) swaps the top view for this one, e.g. once data has loaded. With no
-/// view of this plugin's open, it opens one.
+/// api.replace_view(view): swaps the top view, or opens one if none is open.
 fn apiReplaceView(L: *lua.lua_State) callconv(.c) c_int {
     return queueView(L, true);
 }
 
-/// api.pop_view() goes back one view.
 fn apiPopView(_: *lua.lua_State) callconv(.c) c_int {
     const pm = g_active_manager;
     pm.view_ops.append(pm.allocator, .pop) catch {};
     return 0;
 }
 
-/// api.toast(text, style) shows a short message; style is "info" (default), "success" or "failure".
+/// api.toast(text, style): style is "info" (default), "success" or "failure".
 fn apiToast(L: *lua.lua_State) callconv(.c) c_int {
     const pm = g_active_manager;
     var len: usize = 0;
@@ -924,9 +921,8 @@ pub const PluginManager = struct {
 
     close_requested: bool = false,
     pending_query: ?[]u8 = null,
-    /// Views opened, replaced or closed and toasts shown since the launcher last took them.
     view_ops: std.ArrayList(ViewOp) = .empty,
-    /// Set when a hook opens a view, so selecting its result doesn't close the launcher.
+    /// Keeps the launcher open after the hook that set it.
     view_opened: bool = false,
     next_view_slot: i64 = 0,
     pending: std.ArrayList(PendingPlugin) = .empty,
@@ -1208,19 +1204,16 @@ pub const PluginManager = struct {
         self.dispatchResults(out_results.items.len);
     }
 
-    /// The views and toasts queued since the last call, oldest first. The caller owns them:
-    /// hand each view back with `releaseView` once it's off screen.
+    /// Caller owns the ops; pass each view to `releaseView` once it's off screen.
     pub fn takeViewOps(self: *PluginManager) []ViewOp {
         return self.view_ops.toOwnedSlice(self.allocator) catch &.{};
     }
 
-    /// Forgets a view: its Lua table can be collected and its copy is freed.
     pub fn releaseView(self: *PluginManager, view: *views.View) void {
         if (view.plugin_index < self.plugins.items.len) views.release(self.plugins.items[view.plugin_index].state, view.slot);
         view.deinit(self.allocator);
     }
 
-    /// Runs the plugin callback for something done in one of its views.
     pub fn viewEvent(self: *PluginManager, view: *const views.View, event: views.Event) void {
         setActiveManager(self);
         self.close_requested = false;

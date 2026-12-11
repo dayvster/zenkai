@@ -1,4 +1,4 @@
--- A tour of the plugin views. Type "demo:" in zenkai and pick one.
+-- Type "demo:" to try each view.
 
 local fruits = {
     { name = "Apple", icon = "🍎", origin = "Central Asia", calories = 52,

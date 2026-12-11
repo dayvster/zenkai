@@ -115,7 +115,7 @@ test {
     _ = plugin_views;
 }
 
-/// Saves the window as `<ZENKAI_VIEW_SHOTS>/<name>.png` when that variable is set.
+/// Saves `<ZENKAI_VIEW_SHOTS>/<name>.png` when set.
 fn saveShot(window: *Window, name: []const u8) void {
     const dir = std.c.getenv("ZENKAI_VIEW_SHOTS") orelse return;
     QApp.processEvents();
@@ -168,7 +168,7 @@ test "the showcase plugin opens each view, filters it and goes back" {
     try std.testing.expect(window.list.plugin_results.items.len >= 6);
     saveShot(&window, "01-results");
 
-    // Detail: Markdown and metadata. Esc goes back to the results, with the query kept.
+    // Detail: Esc returns to the results, query kept.
     try openShowcaseEntry(&window, "Detail view");
     try std.testing.expect(plugin_views.active());
     try std.testing.expect(window.search_bar.widget.isReadOnly());
@@ -178,7 +178,7 @@ test "the showcase plugin opens each view, filters it and goes back" {
     try std.testing.expect(!plugin_views.active());
     try std.testing.expect(!window.search_bar.widget.isReadOnly());
 
-    // List: typing filters it, Enter opens a detail view on top, Esc twice returns.
+    // List: typing filters, Enter stacks a detail view, Esc twice returns.
     try openShowcaseEntry(&window, "List with details");
     saveShot(&window, "03-list");
     plugin_views.filter("kiw");
@@ -200,8 +200,7 @@ test "the showcase plugin opens each view, filters it and goes back" {
     saveShot(&window, "07-color-grid");
     plugin_views.clear();
 
-    // Form: an empty required field stops the submit with a toast; a filled one goes through
-    // and the plugin replaces the form with a detail view.
+    // Form: an empty required field blocks submit; once filled, the form becomes a detail view.
     try openShowcaseEntry(&window, "Form");
     saveShot(&window, "08-form");
     plugin_views.submit();
@@ -215,7 +214,7 @@ test "the showcase plugin opens each view, filters it and goes back" {
     try std.testing.expect(plugin_views.back());
     try std.testing.expect(!plugin_views.active());
 
-    // Live search: on_search rebuilds the list through replace_view, keeping the view stack flat.
+    // Live search: on_search replaces the list instead of stacking.
     try openShowcaseEntry(&window, "Live search");
     window.search_bar.setText("7");
     plugin_views.filter("7");
@@ -316,7 +315,7 @@ fn onHttpComplete() void {
     }
 }
 
-/// Shows the views and toasts a plugin hook queued. Closing stays with the caller, as before.
+/// Closing stays with the caller.
 fn afterPluginHook() void {
     _ = plugin_views.apply();
 }
@@ -505,7 +504,7 @@ pub const Window = struct {
         content_layout.setSpacing(0);
         content_layout.addWidget(list.view);
         main_layout.addWidget(content);
-        // Plugin views (plugin_views.zig) take the list's place while they're open.
+        // Plugin views replace the list while open.
         const views_container = QWidget.new(window);
         const views_layout = QVBoxLayout.new(views_container);
         main_layout.addWidget(views_container);

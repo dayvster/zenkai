@@ -1,10 +1,8 @@
-//! Writes a plugin index (src/plugins/registry.zig) for a folder of plugins:
+//! Writes `<folder>/index.json` for `<folder>/plugins/<name>/`:
 //!
-//!     zig build plugin-index -- <registry folder>
+//!     zig build plugin-index -- <folder>
 //!
-//! The folder holds `plugins/<name>/manifest.json` and the plugin's other files. Each plugin's
-//! name, version, description, author and platforms come from its manifest; every file under
-//! its folder is listed with its SHA-256. The result is written to `<registry folder>/index.json`.
+//! Details come from each manifest; every file is listed with its SHA-256.
 const std = @import("std");
 
 const Manifest = struct {

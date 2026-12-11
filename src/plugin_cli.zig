@@ -1,6 +1,4 @@
-//! `zenkai --install NAME`, `--uninstall NAME`, `--search [TERM]`, `--update` and
-//! `--installed`: the plugin index from the command line (plugins/registry.zig). These run
-//! before Qt starts and exit.
+//! --install, --uninstall, --search, --update and --installed. Run before Qt starts.
 const std = @import("std");
 const builtin = @import("builtin");
 const plugins = @import("plugins");
@@ -20,7 +18,7 @@ const usage =
     \\
 ;
 
-/// Runs a plugin index command when the arguments have one. Returns false otherwise.
+/// False when the arguments have no index command.
 pub fn run(gpa: std.mem.Allocator, io: std.Io, args: []const [:0]const u8) bool {
     var command: ?Command = null;
     var index: []const u8 = registry.default_index;
@@ -49,7 +47,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, args: []const [:0]const u8) bool 
 }
 
 fn pluginsDir(gpa: std.mem.Allocator) ![]u8 {
-    // The first directory zenkai loads user plugins from (plugins.pluginDirs).
+    // First user directory in plugins.pluginDirs.
     return if (comptime builtin.os.tag == .windows) config.userPluginConfigDir(gpa) else config.userPluginDataDir(gpa);
 }
 
@@ -181,8 +179,7 @@ fn describe(err: anyerror) []const u8 {
     };
 }
 
-/// Prints to the console. zenkai is a GUI program on Windows, so it has no console of its
-/// own: it attaches to the terminal it was started from.
+/// A GUI exe on Windows has no console, so attach to the parent's.
 const Output = struct {
     handle: ?*anyopaque = null,
     ready: bool = false,

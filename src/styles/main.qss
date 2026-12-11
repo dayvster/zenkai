@@ -151,7 +151,7 @@ QWidget#filePreview QPlainTextEdit {
 
 #actionMenuSearch::placeholder { color: palette(placeholder-text); }
 
-/* Plugin views (src/ui/plugin_views.zig). */
+/* Plugin views */
 #pluginMarkdown {
     border: none;
     background: transparent;

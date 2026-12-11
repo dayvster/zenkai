@@ -1,6 +1,4 @@
-//! Shows the views plugins open with `api.push_view` (plugins/views.zig) in place of the app
-//! list, one on top of the other: Esc goes back to the one below, and from the first one back
-//! to the launcher. The search bar filters list and grid views.
+//! Stack of plugin views shown in place of the app list. Esc pops.
 const std = @import("std");
 const qt = @import("libqt6zig");
 const plugins = @import("plugins");
@@ -26,10 +24,10 @@ const Page = struct {
     view: *View,
     root: qt.QWidget,
     list: ?qt.QListWidget = null,
-    /// The Markdown of a detail view, or the selected item's `detail` beside a list.
+    /// Detail view Markdown, or the selected item's `detail`.
     markdown: ?qt.QTextBrowser = null,
     inputs: []Input = &.{},
-    /// The search text under this view, put back when it closes.
+    /// Restored when this view closes.
     saved_query: []const u8 = &.{},
 
     fn input(self: *const Page, w: qt.QWidget) ?usize {
@@ -40,15 +38,13 @@ const Page = struct {
 
 pub const Host = struct {
     window: qt.QWidget,
-    /// Holds the pages, below the search bar.
     container: qt.QWidget,
     layout: qt.QVBoxLayout,
-    /// The launcher's own list, hidden while a view is open.
     content: qt.QWidget,
     search: qt.QLineEdit,
     manager: *const ?*plugins.PluginManager,
     default_placeholder: []const u8,
-    /// Puts a query in the launcher's search bar and runs it (api.set_query from a view).
+    /// api.set_query from a view.
     set_query: *const fn ([]const u8) void,
 };
 
@@ -82,8 +78,7 @@ fn top() ?*Page {
     return if (stack.items.len > 0) &stack.items[stack.items.len - 1] else null;
 }
 
-/// Applies what the last plugin hook queued: views opened, replaced or closed, and toasts.
-/// Returns true when the plugin asked the launcher to close.
+/// True when the plugin asked the launcher to close.
 pub fn apply() bool {
     const h = host orelse return false;
     const pm = h.manager.* orelse return false;
@@ -107,14 +102,13 @@ pub fn apply() bool {
     return pm.close_requested;
 }
 
-/// Closes every view, back to the launcher's list.
 pub fn clear() void {
     while (active()) pop();
 }
 
 fn push(view: *View, replace: bool) void {
     const h = host.?;
-    // A replaced view hands over what it saved; a new one saves the search text under it.
+    // A replaced view keeps the saved search text.
     var saved: ?[]const u8 = null;
     if (replace) if (top()) |current| if (current.view.plugin_index == view.plugin_index) {
         saved = current.saved_query;
@@ -140,7 +134,7 @@ fn pop() void {
     defer a.free(query);
     dropTop();
     show(false);
-    // The search text from before the view opened, which also filters the view below again.
+    // Also refilters the view below.
     h.search.setText(query);
     h.search.selectAll();
 }
@@ -161,7 +155,6 @@ fn destroy(page: *Page) void {
     };
 }
 
-/// Shows the top view, or the launcher's list when there is none.
 fn show(fresh: bool) void {
     const h = host orelse return;
     const page = top() orelse {
@@ -186,7 +179,7 @@ fn show(fresh: bool) void {
         else => h.search.setFocus(),
     }
     if (!fresh and filters and !view.has_search) {
-        // A replaced list keeps the search text, so filter it by that.
+        // Refilter by the kept search text.
         const text = h.search.text(a);
         defer a.free(text);
         filterItems(page, text);
@@ -324,7 +317,7 @@ fn transparentPixmap() qt.QPixmap {
     return pixmap;
 }
 
-/// An emoji or symbol drawn into an icon, so it scales with the grid like other icons.
+/// Drawn into an icon so it scales with the grid.
 fn glyphIcon(glyph: []const u8) qt.QIcon {
     const pixmap = transparentPixmap();
     defer pixmap.delete();
@@ -364,7 +357,7 @@ fn swatchIcon(color: qt.QColor) qt.QIcon {
     return untinted(pixmap);
 }
 
-/// An icon that looks the same selected, where Qt would tint it with the highlight color.
+/// Stops Qt tinting selected icons.
 fn untinted(pixmap: qt.QPixmap) qt.QIcon {
     const icon = qt.QIcon.new();
     icon.addPixmap2(pixmap, qt.qicon_enums.Mode.Normal);
@@ -372,7 +365,7 @@ fn untinted(pixmap: qt.QPixmap) qt.QIcon {
     return icon;
 }
 
-/// Paints a list row as usual, then its subtitle in the muted text color, right-aligned.
+/// Default paint plus a muted, right-aligned subtitle.
 fn onPaintRow(delegate: qt.QStyledItemDelegate, painter: qt.QPainter, option: qt.QStyleOptionViewItem, index: qt.QModelIndex) callconv(.c) void {
     delegate.superPaint(painter, option, index);
     const page = top() orelse return;
@@ -395,7 +388,7 @@ fn onGridResize(list: qt.QListWidget, event: qt.QResizeEvent) callconv(.c) void 
     const page = top() orelse return;
     if (page.list == null or page.list.?.ptr != list.ptr) return;
     const columns: i32 = page.view.columns;
-    // Leave room for rounding and a scroll bar that may appear, so every column fits.
+    // Room for rounding and a scroll bar.
     const width = list.viewport().width() - 16;
     const cell = @max(@divTrunc(width, columns), 48);
     const grid = qt.QSize.new4(cell, cell + 4);
@@ -513,7 +506,6 @@ fn selectFirstVisible(page: *Page, list: qt.QListWidget) void {
     list.setCurrentRow(-1);
 }
 
-/// The search bar's text changed while a view is open.
 pub fn filter(text: []const u8) void {
     const h = host orelse return;
     const page = top() orelse return;
@@ -540,7 +532,6 @@ fn finishEvent() void {
     if (apply()) @import("animation.zig").animateFadeOutAndClose();
 }
 
-/// Moves the selection, or the focus between form fields.
 pub fn navigate(delta: i32) void {
     const page = top() orelse return;
     switch (page.view.kind) {
@@ -573,7 +564,7 @@ pub fn navigate(delta: i32) void {
     }
 }
 
-/// Left and right in a grid move one tile. False when the key isn't for the view.
+/// Grids only.
 pub fn navigateSideways(delta: i32) bool {
     const page = top() orelse return false;
     if (page.view.kind != .grid) return false;
@@ -613,7 +604,7 @@ fn focusedInput(page: *const Page) ?usize {
     return null;
 }
 
-/// Tab and Shift+Tab in a form. False outside forms.
+/// Forms only.
 pub fn focusField(page_opt: ?*Page, delta: i32) void {
     const page = page_opt orelse return;
     if (page.inputs.len == 0) return;
@@ -637,7 +628,7 @@ fn selectedItem(page: *const Page) ?usize {
     return @intCast(row);
 }
 
-/// Enter: selects the item, or submits the form (a new line in a text area).
+/// In a text area Enter is a new line.
 pub fn enter() void {
     const h = host orelse return;
     const pm = h.manager.* orelse return;
@@ -665,7 +656,7 @@ pub fn enter() void {
     }
 }
 
-/// Ctrl+Enter: submits a form, or acts like Enter.
+/// Ctrl+Enter; same as Enter outside forms.
 pub fn submit() void {
     const h = host orelse return;
     const pm = h.manager.* orelse return;
@@ -700,7 +691,7 @@ pub fn submit() void {
     finishEvent();
 }
 
-/// Esc: back one view. False when no view is open.
+/// False when no view is open.
 pub fn back() bool {
     if (!active()) return false;
     pop();
@@ -709,7 +700,7 @@ pub fn back() bool {
 
 const ActionChoice = union(enum) { item: usize, view: usize };
 
-/// Runs the nth action (Ctrl+1 … Ctrl+0): the selected item's first, then the view's.
+/// Ctrl+1..0: the item's actions, then the view's.
 pub fn runAction(n: usize) void {
     const page = top() orelse return;
     const choice = actionAt(page, n) orelse return;
@@ -737,7 +728,7 @@ fn runChoice(page: *Page, choice: ActionChoice) void {
     finishEvent();
 }
 
-/// Ctrl+K: a menu of the selected item's actions and the view's.
+/// Ctrl+K.
 pub fn showActions() void {
     const h = host orelse return;
     const page = top() orelse return;
@@ -789,7 +780,6 @@ fn addMenuAction(menu: qt.QMenu, action: plugins.views.Action, position: usize) 
     return menu.addAction2(label);
 }
 
-/// A short message over the bottom of the window.
 pub fn showToast(text: []const u8, style: plugins.views.Toast) void {
     const h = host orelse return;
     if (toast_label == null) {
@@ -809,7 +799,7 @@ pub fn showToast(text: []const u8, style: plugins.views.Toast) void {
         .success => "toastSuccess",
         .failure => "toastFailure",
     });
-    // A new object name only restyles after the style is applied again.
+    // Repolish so the new object name applies.
     label.style().unpolish(label);
     label.style().polish(label);
     label.setText(text);
@@ -830,7 +820,7 @@ test "views stay closed until a plugin opens one" {
     try std.testing.expect(!back());
 }
 
-/// Fills in a text field of the open form; for tests.
+/// For tests.
 pub fn setFieldText(index: usize, text: []const u8) void {
     const page = top() orelse return;
     if (index >= page.inputs.len) return;

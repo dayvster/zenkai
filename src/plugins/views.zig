@@ -1,8 +1,5 @@
-//! Views a plugin opens on top of the launcher with `api.push_view(view)`.
-//!
-//! A view is a Lua table. Its text is copied into a `View` here, so the UI never reads Lua,
-//! and the table itself is kept in the plugin's `_zenkai_views` global so its callbacks
-//! (`on_select`, `run`, `on_submit`, `on_search`) can be called later by position.
+//! Plugin views. The table is copied into a `View` so the UI never touches Lua; the
+//! table itself stays in `_zenkai_views` for its callbacks.
 const std = @import("std");
 const lua = @import("lua_capi");
 
@@ -22,12 +19,12 @@ pub const Item = struct {
     title: []const u8,
     subtitle: []const u8 = "",
     icon: []const u8 = "",
-    /// Drawn large instead of an icon, for an emoji or a symbol in a grid.
+    /// Emoji or symbol in place of an icon.
     glyph: []const u8 = "",
-    /// `#rrggbb`: a color swatch instead of an icon.
+    /// `#rrggbb` swatch in place of an icon.
     color: []const u8 = "",
     keywords: []const u8 = "",
-    /// Markdown shown beside a list while this item is selected.
+    /// Markdown beside the list while selected.
     detail: ?[]const u8 = null,
     actions: []const Action = &.{},
     selectable: bool = false,
@@ -51,7 +48,6 @@ pub const Field = struct {
     options: []const Option = &.{},
 };
 
-/// What a form sends back: the text of a text field or the chosen option's value, or a checkbox.
 pub const FieldValue = struct {
     id: []const u8,
     text: []const u8 = "",
@@ -63,7 +59,7 @@ pub const Toast = enum { info, success, failure };
 
 pub const View = struct {
     arena: std.heap.ArenaAllocator,
-    /// Key of the view's table in the plugin's `_zenkai_views`.
+    /// Key in `_zenkai_views`.
     slot: i64 = 0,
     plugin_index: usize = 0,
     kind: Kind = .list,
@@ -76,7 +72,7 @@ pub const View = struct {
     fields: []const Field = &.{},
     submit_title: []const u8 = "Submit",
     actions: []const Action = &.{},
-    /// The plugin filters with `on_search(text)` instead of the built-in filter.
+    /// Filtered by `on_search(text)` instead of the built-in filter.
     has_search: bool = false,
 
     pub fn deinit(self: *View, gpa: std.mem.Allocator) void {
@@ -84,7 +80,6 @@ pub const View = struct {
         gpa.destroy(self);
     }
 
-    /// The item matches every word of `query` in its title, subtitle or keywords.
     pub fn itemMatches(item: Item, query: []const u8) bool {
         var words = std.mem.tokenizeAny(u8, query, " \t");
         while (words.next()) |word| {
@@ -110,7 +105,6 @@ pub const max_text = 512 * 1024;
 
 pub const ParseError = error{ NotATable, UnknownKind, OutOfMemory };
 
-/// Copies the view table at `index` of `L`.
 pub fn parse(gpa: std.mem.Allocator, L: *lua.lua_State, index: c_int) ParseError!*View {
     if (lua.lua_type(L, index) != lua.LUA_TTABLE) return error.NotATable;
     const view = try gpa.create(View);
@@ -279,7 +273,7 @@ fn integer(L: *lua.lua_State, t: c_int, key: [*:0]const u8) ?i64 {
     return lua.lua_tointeger(L, -1);
 }
 
-/// The string or number at `t[key]`, cut at `limit` bytes, or "" for anything else.
+/// String or number at `t[key]`, cut to `limit` bytes; "" otherwise.
 fn string(a: std.mem.Allocator, L: *lua.lua_State, t: c_int, key: [*:0]const u8, limit: usize) ![]const u8 {
     const kind = lua.lua_getfield(L, t, key);
     defer lua.lua_pop(L, 1);
@@ -293,7 +287,7 @@ fn topString(a: std.mem.Allocator, L: *lua.lua_State, limit: usize) ![]const u8 
     return try a.dupe(u8, utf8Prefix(raw[0..len], limit));
 }
 
-/// The longest prefix of `text` of at most `limit` bytes that doesn't split a UTF-8 sequence.
+/// Cuts without splitting a UTF-8 sequence.
 fn utf8Prefix(text: []const u8, limit: usize) []const u8 {
     if (text.len <= limit) return text;
     var end = limit;
@@ -301,13 +295,11 @@ fn utf8Prefix(text: []const u8, limit: usize) []const u8 {
     return text[0..end];
 }
 
-// The callbacks below find a function in the view's table and leave it, with its arguments,
-// on top of the stack. Each returns the number of arguments pushed, or null when the view or
-// the function is gone. The caller restores the stack top afterwards.
+// These push a callback and its args and return the arg count, or null when it's gone.
+// Callers restore the stack top.
 
 pub const registry = "_zenkai_views";
 
-/// Stores the table at `index` as view `slot`.
 pub fn store(L: *lua.lua_State, index: c_int, slot: i64) void {
     const t = absIndex(L, index);
     if (lua.lua_getglobal(L, registry) != lua.LUA_TTABLE) {
@@ -329,7 +321,7 @@ pub fn release(L: *lua.lua_State, slot: i64) void {
     lua.lua_pop(L, 1);
 }
 
-/// Pushes view `slot`'s table; false (with nothing pushed) when it's gone.
+/// False, with nothing pushed, when the view is gone.
 fn pushView(L: *lua.lua_State, slot: i64) bool {
     if (lua.lua_getglobal(L, registry) != lua.LUA_TTABLE) {
         lua.lua_pop(L, 1);
@@ -357,7 +349,6 @@ fn pushEntry(L: *lua.lua_State, t: c_int, key: [*:0]const u8, position: usize) b
     return true;
 }
 
-/// Pushes `t[key]` if it's a function.
 fn pushFunction(L: *lua.lua_State, t: c_int, key: [*:0]const u8) bool {
     if (lua.lua_getfield(L, t, key) != lua.LUA_TFUNCTION) {
         lua.lua_pop(L, 1);
@@ -367,16 +358,14 @@ fn pushFunction(L: *lua.lua_State, t: c_int, key: [*:0]const u8) bool {
 }
 
 pub const Event = union(enum) {
-    /// Enter on an item: its `on_select(item)`, or else its first action.
+    /// `on_select(item)`, or else the item's first action.
     select: usize,
     item_action: struct { item: usize, action: usize },
-    /// One of the view's own actions.
     action: usize,
     submit: []const FieldValue,
     search: []const u8,
 };
 
-/// Pushes the function for `event` and its arguments; returns how many arguments.
 pub fn prepare(L: *lua.lua_State, slot: i64, event: Event) ?c_int {
     if (!pushView(L, slot)) return null;
     const view = lua.lua_gettop(L);

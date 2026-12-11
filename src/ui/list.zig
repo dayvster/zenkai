@@ -552,7 +552,7 @@ pub const List = struct {
     placeholder_icon: QIcon,
     after_first_paint: ?*const fn () void = null,
     on_query_requested: ?*const fn ([]const u8) void = null,
-    /// Shows what a plugin hook queued for the plugin views (window.zig).
+    /// Applies queued plugin view ops (window.zig).
     after_plugin_hook: ?*const fn () void = null,
     /// Set by --dmenu: picking an entry hands over its text instead of launching it, and
     /// picking with nothing to pick hands over null, meaning the typed text.

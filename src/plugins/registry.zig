@@ -1,19 +1,12 @@
-//! The plugin index and `zenkai --install`.
-//!
-//! An index is one JSON file listing plugins and, for each, the files to download with their
-//! SHA-256. It can live at an HTTPS URL (the default is a GitHub repository) or in a local
-//! file. A plugin's `base` is a folder URL, or a path relative to the index, so one
-//! `index.json` beside a `plugins/` folder works both from GitHub and from a checkout.
-//!
-//! The hashes only prove the files are the ones the index lists. Installed plugins run in the
-//! same Lua sandbox as every other plugin.
+//! Plugin index: a JSON file (HTTPS or local) listing each plugin's files and SHA-256.
+//! A plugin's `base` is a folder URL or a path relative to the index.
+//! Hashes only check the download; installed plugins get the usual sandbox.
 const std = @import("std");
 const builtin = @import("builtin");
 
 pub const default_index = "https://raw.githubusercontent.com/dayvster/zenkai-plugins/main/index.json";
 
-/// Written into each plugin folder that `--install` creates; `--uninstall` and `--update` only
-/// touch folders that have it, never a plugin someone put there by hand.
+/// Marks folders made by --install; --uninstall and --update leave the rest alone.
 pub const marker_file = ".zenkai-install.json";
 
 pub const File = struct {
@@ -71,7 +64,7 @@ pub const Error = error{
     InvalidIndex,
 };
 
-/// Downloads an HTTPS URL or reads a local file. One client is reused for every download.
+/// HTTPS URL or local file.
 pub const Fetcher = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -106,7 +99,6 @@ pub const Fetcher = struct {
     }
 };
 
-/// Passes bytes through to `inner` until `left` runs out.
 const LimitedWriter = struct {
     inner: *std.Io.Writer,
     left: usize,
@@ -134,19 +126,19 @@ const LimitedWriter = struct {
 };
 
 pub fn parseIndex(allocator: std.mem.Allocator, text: []const u8) !std.json.Parsed(Index) {
-    // Editors on Windows like to start files with a byte order mark.
+    // Windows editors add a BOM.
     const body = if (std.mem.startsWith(u8, text, "\xEF\xBB\xBF")) text[3..] else text;
     return std.json.parseFromSlice(Index, allocator, body, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch error.InvalidIndex;
 }
 
-/// Plugin names become folder names: letters, digits, `-` and `_`, up to 64.
+/// Used as a folder name: letters, digits, `-` and `_`, up to 64.
 pub fn validName(name: []const u8) bool {
     if (name.len == 0 or name.len > 64) return false;
     for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') return false;
     return true;
 }
 
-/// A file's path inside its plugin folder: relative, `/`-separated, no `.` or `..` parts.
+/// Relative, `/`-separated, no `.` or `..`.
 pub fn validPath(path: []const u8) bool {
     if (path.len == 0 or path.len > 200 or path[0] == '/') return false;
     var parts = std.mem.splitScalar(u8, path, '/');
@@ -157,7 +149,7 @@ pub fn validPath(path: []const u8) bool {
     return true;
 }
 
-/// Where `file` of a plugin whose `base` is given lives, for an index read from `index`.
+/// `file` against `base`, which may be relative to `index`.
 pub fn resolve(allocator: std.mem.Allocator, index: []const u8, base: []const u8, file: []const u8) ![]u8 {
     const folder = if (std.mem.startsWith(u8, base, "https://") or std.mem.startsWith(u8, base, "http://"))
         try allocator.dupe(u8, base)
@@ -190,8 +182,7 @@ pub const Installed = struct {
     replaced: bool,
 };
 
-/// Downloads `entry`, checks every hash and the manifest, then puts it in `plugins_dir/<name>`,
-/// replacing an earlier copy. Nothing changes on disk unless every check passes.
+/// Nothing on disk changes unless every hash and the manifest check out.
 pub fn install(fetcher: *Fetcher, index_location: []const u8, entry: Entry, plugins_dir: []const u8) !Installed {
     const a = fetcher.allocator;
     const io = fetcher.io;
@@ -225,7 +216,7 @@ pub fn install(fetcher: *Fetcher, index_location: []const u8, entry: Entry, plug
         if (!std.mem.eql(u8, parsed.value.name, entry.name)) return error.ManifestMismatch;
     }
 
-    // Write a staging folder beside the target, then swap it in.
+    // Stage beside the target, then swap.
     const root = std.Io.Dir.cwd();
     try root.createDirPath(io, plugins_dir);
     const target = try std.fs.path.join(scratch, &.{ plugins_dir, entry.name });
@@ -250,7 +241,7 @@ pub fn install(fetcher: *Fetcher, index_location: []const u8, entry: Entry, plug
     return .{ .name = entry.name, .version = entry.version, .files = entry.files.len, .replaced = replaced };
 }
 
-/// Reads the marker `--install` left in `plugins_dir/<name>`; null for a plugin put there by hand.
+/// Null for plugins --install didn't make.
 pub fn readMarker(allocator: std.mem.Allocator, io: std.Io, plugins_dir: []const u8, name: []const u8) ?std.json.Parsed(Marker) {
     const path = std.fs.path.join(allocator, &.{ plugins_dir, name, marker_file }) catch return null;
     defer allocator.free(path);
@@ -259,7 +250,6 @@ pub fn readMarker(allocator: std.mem.Allocator, io: std.Io, plugins_dir: []const
     return std.json.parseFromSlice(Marker, allocator, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch null;
 }
 
-/// Removes a plugin that `--install` put in `plugins_dir`.
 pub fn uninstall(allocator: std.mem.Allocator, io: std.Io, plugins_dir: []const u8, name: []const u8) !void {
     if (!validName(name)) return error.InvalidName;
     const marker = readMarker(allocator, io, plugins_dir, name) orelse return error.NotInstalledFromIndex;
@@ -269,7 +259,7 @@ pub fn uninstall(allocator: std.mem.Allocator, io: std.Io, plugins_dir: []const 
     try std.Io.Dir.cwd().deleteTree(io, path);
 }
 
-/// The names of plugins in `plugins_dir` that `--install` put there, sorted.
+/// Sorted; only plugins with a marker.
 pub fn installedNames(allocator: std.mem.Allocator, io: std.Io, plugins_dir: []const u8) ![][]u8 {
     var names: std.ArrayList([]u8) = .empty;
     errdefer {
@@ -298,7 +288,7 @@ pub fn freeNames(allocator: std.mem.Allocator, names: []const []u8) void {
     allocator.free(names);
 }
 
-/// Every word of `term` appears in the plugin's name, description or author.
+/// Every word of `term` in name, description or author.
 pub fn matches(entry: Entry, term: []const u8) bool {
     var words = std.mem.tokenizeScalar(u8, term, ' ');
     while (words.next()) |word| {
@@ -375,7 +365,7 @@ test "install checks hashes and the manifest, and replaces earlier copies" {
     try std.testing.expectEqual(@as(usize, 3), index.value.plugins.len);
     try std.testing.expect(matches(index.value.plugins[0], "DEMO a"));
 
-    // A file whose hash doesn't match: nothing is installed.
+    // Bad hash: nothing installed.
     try std.testing.expectError(error.HashMismatch, install(&fetcher, index_path, find(index.value, "bad").?, plugins_dir));
     try std.testing.expectError(error.InvalidPath, install(&fetcher, index_path, find(index.value, "evil").?, plugins_dir));
     const none = try installedNames(a, io, plugins_dir);
@@ -396,7 +386,7 @@ test "install checks hashes and the manifest, and replaces earlier copies" {
     defer freeNames(a, names);
     try std.testing.expectEqual(@as(usize, 1), names.len);
 
-    // A plugin someone put there by hand isn't removed.
+    // Hand-made plugins are left alone.
     try tmp.dir.createDirPath(io, "installed/mine");
     try std.testing.expectError(error.NotInstalledFromIndex, uninstall(a, io, plugins_dir, "mine"));
     try uninstall(a, io, plugins_dir, "demo");
