@@ -451,7 +451,7 @@ zig build run-light
 
 ### Lower memory usage
 
-On Nvidia or if you just want a lighter footprint, `zig build run-light` starts zenkai with a few environment variables that bring RAM down to 20-50MB. To get the same for an installed zenkai, set them yourself, for example in your launcher key binding:
+On Nvidia or if you just want a lighter footprint, `zig build run-light` sets a few environment variables that bring RAM down to 20-50MB. For an installed zenkai, set them yourself:
 
 ```bash
 QT_STYLE_OVERRIDE=fusion QT_ACCESSIBILITY=0 __GLX_VENDOR_LIBRARY_NAME=none zenkai
