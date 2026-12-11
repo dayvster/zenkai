@@ -581,7 +581,7 @@ Codepoints (for example `U+1F525`). Skin-tone variants are not listed.
 Names and keywords come from Unicode Emoji 15.1 and CLDR 44 English
 annotations (Unicode License v3). To update them, download `emoji-test.txt`
 and CLDR's `annotations/en.xml`, then run
-`python3 tools/emoji/generate.py emoji-test.txt en.xml external/plugins/emoji/main.lua`.
+`zig build gen-emoji -- emoji-test.txt en.xml external/plugins/emoji/main.lua`.
 
 ### Developer toolbox
 

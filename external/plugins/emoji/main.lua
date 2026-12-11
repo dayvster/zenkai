@@ -142,7 +142,7 @@ end
 -- BEGIN GENERATED EMOJI DATA
 -- Unicode Emoji 15.1 and CLDR English annotations. Copyright (c) Unicode, Inc.
 -- Distributed under the Unicode License v3: https://www.unicode.org/license.txt
--- Regenerate with tools/emoji/generate.py; do not edit by hand.
+-- Regenerate with tools/emoji/generate.zig; do not edit by hand.
 EMOJI_GROUPS = {"Smileys & Emotion", "People & Body", "Animals & Nature", "Food & Drink", "Travel & Places", "Activities", "Objects", "Symbols", "Flags"}
 EMOJI_CHARS = {
   "😀",

@@ -174,6 +174,7 @@ test "commands survive the trip through their wire format" {
 }
 
 test "socket path prefers the runtime directory" {
+    if (comptime !supported) return error.SkipZigTest;
     var buf: [max_path]u8 = undefined;
     const path = socketPath(&buf) orelse return error.NoPath;
     if (std.c.getenv("XDG_RUNTIME_DIR")) |dir| {
