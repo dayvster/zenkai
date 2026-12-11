@@ -3,7 +3,8 @@ const builtin = @import("builtin");
 const qt = @import("libqt6zig");
 const QApp = qt.QApplication;
 const ui = @import("ui/ui.zig");
-const log = @import("utils").log;
+const utils = @import("utils");
+const log = utils.log;
 const debug = @import("debug/debug.zig");
 const benchmark = @import("debug/startup_benchmark.zig");
 const bootstrap = @import("core/bootstrap.zig");
@@ -164,7 +165,7 @@ fn storeClipboard(allocator: std.mem.Allocator) void {
     defer allocator.free(text);
     var len: usize = 0;
     while (len < text.len) {
-        const n = std.c.read(0, text[len..].ptr, text.len - len);
+        const n = utils.readStdin(text[len..]);
         if (n <= 0) break;
         len += @intCast(n);
     }
@@ -175,11 +176,11 @@ fn storeClipboard(allocator: std.mem.Allocator) void {
 
 fn drainStdin() void {
     var buf: [16 * 1024]u8 = undefined;
-    while (std.c.read(0, &buf, buf.len) > 0) {}
+    while (utils.readStdin(&buf) > 0) {}
 }
 
 fn readDmenuEntries(allocator: std.mem.Allocator) ![]args.MenuEntry {
-    if (std.c.isatty(0) != 0) {
+    if (utils.stdinIsTty()) {
         std.debug.print("zenkai --dmenu reads its entries from stdin, e.g. ls | zenkai --dmenu\n", .{});
         std.process.exit(2);
     }
@@ -187,7 +188,7 @@ fn readDmenuEntries(allocator: std.mem.Allocator) ![]args.MenuEntry {
     defer input.deinit(allocator);
     var buf: [64 * 1024]u8 = undefined;
     while (true) {
-        const n = std.c.read(0, &buf, buf.len);
+        const n = utils.readStdin(&buf);
         if (n <= 0) break;
         try input.appendSlice(allocator, buf[0..@intCast(n)]);
     }
@@ -240,8 +241,8 @@ fn onDmenuPick(entry: ?[]const u8) void {
     const window = g_dmenu_window orelse return;
     const text = entry orelse window.search_bar.getText();
     if (text.len == 0) return;
-    _ = std.c.write(1, text.ptr, text.len);
-    _ = std.c.write(1, "\n", 1);
+    utils.writeStdout(text);
+    utils.writeStdout("\n");
     g_dmenu_picked = true;
     qt.QApplication.quit();
 }
@@ -260,10 +261,14 @@ fn clipboardHistoryEnabled(plugin_manager: ?*const plugins.PluginManager, plugin
 }
 
 test {
-    std.testing.refAllDecls(@import("core/service.zig"));
-    std.testing.refAllDecls(@import("ui/resident.zig"));
-    std.testing.refAllDecls(@import("ui/clipboard_watch.zig"));
-    std.testing.refAllDecls(@import("core/clipboard_history.zig"));
+    // The background service and clipboard history are Linux-only (Unix sockets, fork,
+    // wl-paste), so their tests only build there.
+    if (comptime service.supported) {
+        std.testing.refAllDecls(@import("core/service.zig"));
+        std.testing.refAllDecls(@import("ui/resident.zig"));
+        std.testing.refAllDecls(@import("ui/clipboard_watch.zig"));
+        std.testing.refAllDecls(@import("core/clipboard_history.zig"));
+    }
     std.testing.refAllDecls(@import("ui/list.zig"));
     std.testing.refAllDecls(@import("ui/window.zig"));
     std.testing.refAllDecls(@import("ui/action_menu.zig"));
@@ -520,7 +525,7 @@ pub fn main(init: std.process.Init) !void {
         window.list.setFilter("");
     }
 
-    if (ctx.cfg.service) {
+    if (service.supported and ctx.cfg.service) {
         resident.start(&window, init.gpa, .{
             .background = ctx.cfg.background or startup == .background,
             .show = if (startup == .background) startup.background else null,
@@ -543,7 +548,7 @@ pub fn main(init: std.process.Init) !void {
         if (ctx.cfg.run_mode or window_switcher or ctx.cfg.benchmark_startup) window.search_bar.focus();
         benchmark.showReturned();
     }
-    defer if (ctx.cfg.service) resident.stop();
+    defer if (service.supported and ctx.cfg.service) resident.stop();
 
     if (!skip_desktop) {
         g_app_refresh_window = &window;

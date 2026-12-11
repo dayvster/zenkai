@@ -614,3 +614,37 @@ test "utils: runToolTimed enforces the timeout and kills the child process" {
         try std.testing.expectError(error.RunTimeout, runToolTimed("sleep", &.{"5"}, &out, 50, allocator));
     }
 }
+
+// Standard input/output by descriptor number. On Windows, libc's read/write/isatty take a
+// HANDLE in Zig's std.c, so go through the C runtime's _read/_write/_isatty instead.
+extern "c" fn _read(fd: c_int, buf: [*]u8, count: c_uint) c_int;
+extern "c" fn _write(fd: c_int, buf: [*]const u8, count: c_uint) c_int;
+extern "c" fn _isatty(fd: c_int) c_int;
+
+/// Reads from stdin. Returns the bytes read, 0 at end of input, or a negative value on error.
+pub fn readStdin(buf: []u8) isize {
+    if (comptime builtin.os.tag == .windows) {
+        const count: c_uint = @intCast(@min(buf.len, std.math.maxInt(c_int)));
+        return _read(0, buf.ptr, count);
+    }
+    return std.c.read(0, buf.ptr, buf.len);
+}
+
+/// Writes all of `bytes` to stdout, stopping early on error.
+pub fn writeStdout(bytes: []const u8) void {
+    var written: usize = 0;
+    while (written < bytes.len) {
+        const rest = bytes[written..];
+        const n: isize = if (comptime builtin.os.tag == .windows)
+            _write(1, rest.ptr, @intCast(@min(rest.len, std.math.maxInt(c_int))))
+        else
+            std.c.write(1, rest.ptr, rest.len);
+        if (n <= 0) return;
+        written += @intCast(n);
+    }
+}
+
+pub fn stdinIsTty() bool {
+    if (comptime builtin.os.tag == .windows) return _isatty(0) != 0;
+    return std.c.isatty(0) != 0;
+}

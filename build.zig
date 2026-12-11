@@ -153,10 +153,6 @@ pub fn build(b: *std.Build) !void {
         exe.root_module.linkSystemLibrary("advapi32", .{});
         exe.root_module.linkSystemLibrary("ole32", .{});
         exe.root_module.linkSystemLibrary("oleaut32", .{});
-        exe.root_module.addCSourceFile(.{
-            .file = b.path("src/core/windows/appsfolder.cpp"),
-            .flags = &.{"-std=c++17"},
-        });
     } else {
         exe.root_module.linkSystemLibrary("m", .{});
     }
@@ -322,6 +318,21 @@ pub fn build(b: *std.Build) !void {
         .optimize = .debug,
     }) });
     b.step("test-benchmark", "Run benchmark statistics tests").dependOn(&b.addRunArtifact(benchmark_tests).step);
+
+    // Emoji table generator for the emoji plugin. Runs on the host:
+    // zig build gen-emoji -- emoji-test.txt en.xml external/plugins/emoji/main.lua
+    const emoji_gen_module = b.createModule(.{
+        .root_source_file = b.path("tools/emoji/generate.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const emoji_gen = b.addExecutable(.{ .name = "gen-emoji", .root_module = emoji_gen_module });
+    const run_emoji_gen = b.addRunArtifact(emoji_gen);
+    run_emoji_gen.setCwd(b.path("."));
+    run_emoji_gen.addPassthruArgs();
+    b.step("gen-emoji", "Regenerate the emoji plugin's table from Unicode data").dependOn(&run_emoji_gen.step);
+    const emoji_gen_tests = b.addTest(.{ .root_module = emoji_gen_module });
+    b.step("test-emoji-gen", "Run emoji generator tests").dependOn(&b.addRunArtifact(emoji_gen_tests).step);
 
     const window_test_module = b.createModule(.{
         .root_source_file = b.path("src/core/window_search.zig"),
