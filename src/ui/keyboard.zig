@@ -8,10 +8,12 @@ const QLineEdit = qt.QLineEdit;
 const QKeyEvent = qt.QKeyEvent;
 const search_bar = @import("search_bar.zig");
 const actions = @import("action_menu.zig");
+const views = @import("plugin_views.zig");
 
 var L: *List = undefined;
 var action_parent: QWidget = undefined;
 fn onActions(_: QShortcut) callconv(.c) void {
+    if (views.active()) return views.showActions();
     @import("action_menu.zig").show(L, action_parent);
 }
 fn onPreview(_: QShortcut) callconv(.c) void {
@@ -38,6 +40,7 @@ fn onEnter(_: QShortcut) callconv(.c) void {
         actions.activate();
         return;
     }
+    if (views.active()) return views.enter();
     if (L.run_mode) {
         L.launchRunCommand(search_bar.currentText());
         return;
@@ -45,11 +48,17 @@ fn onEnter(_: QShortcut) callconv(.c) void {
     L.launchSelected();
 }
 
+fn onSubmit(_: QShortcut) callconv(.c) void {
+    if (views.active()) return views.submit();
+    onEnter(undefined);
+}
+
 fn onUp(_: QShortcut) callconv(.c) void {
     if (actions.isOpen()) {
         actions.navigate(-1);
         return;
     }
+    if (views.active()) return views.navigate(-1);
     const row = currentRow() orelse {
         if (L.indices.items.len > 0) L.selectRow(@intCast(L.indices.items.len - 1));
         return;
@@ -66,6 +75,7 @@ fn onDown(_: QShortcut) callconv(.c) void {
         actions.navigate(1);
         return;
     }
+    if (views.active()) return views.navigate(1);
     const row = currentRow() orelse {
         if (L.indices.items.len > 0) L.selectRow(0);
         return;
@@ -93,6 +103,13 @@ fn scrollToEnd() void {
 }
 
 fn onSearchKeyPress(edit: QLineEdit, event: QKeyEvent) callconv(.c) void {
+    if (views.active()) {
+        const key = event.key();
+        if (key == qt.qnamespace_enums.Key.Key_Left and views.navigateSideways(-1)) return;
+        if (key == qt.qnamespace_enums.Key.Key_Right and views.navigateSideways(1)) return;
+        edit.superKeyPressEvent(event);
+        return;
+    }
     if (event.modifiers() & qt.qnamespace_enums.KeyboardModifier.ControlModifier == 0) {
         if (event.key() == qt.qnamespace_enums.Key.Key_Home or event.key() == qt.qnamespace_enums.Key.Key_End) {
             edit.superKeyPressEvent(event);
@@ -118,6 +135,7 @@ fn onEscape(_: QShortcut) callconv(.c) void {
         actions.close();
         return;
     }
+    if (views.back()) return;
     @import("close.zig").close();
 }
 
@@ -131,6 +149,7 @@ fn onPageUp(_: QShortcut) callconv(.c) void {
         actions.navigate(-8);
         return;
     }
+    if (views.active()) return views.navigate(-8);
     const row = currentRow() orelse {
         if (L.indices.items.len > 0) L.selectRow(@intCast(L.indices.items.len - 1));
         return;
@@ -144,6 +163,7 @@ fn onPageDown(_: QShortcut) callconv(.c) void {
         actions.navigate(8);
         return;
     }
+    if (views.active()) return views.navigate(8);
     const row = currentRow() orelse {
         if (L.indices.items.len > 0) L.selectRow(0);
         return;
@@ -154,6 +174,10 @@ fn onPageDown(_: QShortcut) callconv(.c) void {
 }
 
 fn onTab(_: QShortcut) callconv(.c) void {
+    if (views.active()) {
+        _ = views.tab(1);
+        return;
+    }
     if (L.indices.items.len > 0) {
         if (currentRow() == null) L.selectRow(0);
     }
@@ -161,6 +185,10 @@ fn onTab(_: QShortcut) callconv(.c) void {
 }
 
 fn onShiftTab(_: QShortcut) callconv(.c) void {
+    if (views.active()) {
+        _ = views.tab(-1);
+        return;
+    }
     focusSearch();
 }
 
@@ -171,6 +199,7 @@ fn makeActionHandler(comptime n: usize) *const fn (QShortcut) callconv(.c) void 
                 actions.activateCustom(n);
                 return;
             }
+            if (views.active()) return views.runAction(n);
             L.launchAction(n);
         }
     };
@@ -186,6 +215,8 @@ pub const Keyboard = struct {
         search_widget = search;
         bind(window, "Return", onEnter);
         bind(window, "Enter", onEnter);
+        bind(window, "Ctrl+Return", onSubmit);
+        bind(window, "Ctrl+Enter", onSubmit);
         bind(window, "Up", onUp);
         bind(window, "Down", onDown);
         bind(window, "Escape", onEscape);

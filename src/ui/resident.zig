@@ -115,6 +115,7 @@ fn hide() void {
     const window = g_window;
     if (!window.widget.isVisible()) return;
     @import("action_menu.zig").close();
+    @import("plugin_views.zig").clear();
     window.widget.hide();
     window.setBackdropVisible(false);
     if (window.list.plugin_manager) |manager| {

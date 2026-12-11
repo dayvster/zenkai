@@ -116,6 +116,12 @@ pub fn build(b: *std.Build) !void {
         "qformlayout",
         "qscrollarea",
         "qbrush",
+        // Plugin views
+        "qtextbrowser",
+        "qtextedit",
+        "qstyle",
+        "qstyleoption",
+        "qframe",
         // Background service
         "qlocalserver",
         "qlocalsocket",
@@ -454,6 +460,7 @@ fn minimalQtLibrary(name: []const u8) bool {
         "qlistwidget",  "qmessagebox",           "qtoolbutton",     "qabstractbutton",
         "qcheckbox",    "qspinbox",              "qabstractspinbox", "qcombobox",         "qpushbutton",
         "qstackedwidget", "qformlayout",          "qscrollarea",     "qbrush",
+        "qtextbrowser", "qtextedit",             "qstyle",          "qstyleoption",      "qframe",
         "qlocalserver", "qlocalsocket",           "qfilesystemwatcher",
     };
     for (excluded) |lib| if (std.mem.eql(u8, name, lib)) return false;

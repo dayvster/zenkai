@@ -12,6 +12,7 @@ const BottomBar = @import("bottombar.zig").BottomBar;
 const SearchBar = @import("search_bar.zig").SearchBar;
 const animation = @import("animation.zig");
 const close = @import("close.zig");
+const plugin_views = @import("plugin_views.zig");
 
 const QApp = qt.QApplication;
 const QWidget = qt.QWidget;
@@ -110,6 +111,120 @@ test "footer stays visible after rebuilding actions and is omitted only when req
     }
 }
 
+test {
+    _ = plugin_views;
+}
+
+/// Saves the window as `<ZENKAI_VIEW_SHOTS>/<name>.png` when that variable is set.
+fn saveShot(window: *Window, name: []const u8) void {
+    const dir = std.c.getenv("ZENKAI_VIEW_SHOTS") orelse return;
+    QApp.processEvents();
+    var buf: [1024]u8 = undefined;
+    const path = std.fmt.bufPrint(&buf, "{s}/{s}.png", .{ std.mem.sliceTo(dir, 0), name }) catch return;
+    const image = window.widget.grab();
+    defer image.delete();
+    _ = image.save(path);
+}
+
+fn openShowcaseEntry(window: *Window, title: []const u8) !void {
+    window.setQuery("demo:");
+    for (window.list.indices.items, 0..) |entry, row| {
+        if (entry != .plugin) continue;
+        if (!std.mem.eql(u8, window.list.plugin_results.items[entry.plugin].title, title)) continue;
+        window.list.selectRow(@intCast(row));
+        window.list.launchSelected();
+        QApp.processEvents();
+        return;
+    }
+    return error.EntryMissing;
+}
+
+test "the showcase plugin opens each view, filters it and goes back" {
+    const a = std.testing.allocator;
+    const plugins = @import("plugins");
+    var argc: i32 = 1;
+    var arg = "zenkai".*;
+    var argv = [_][:0]u8{&arg};
+    const app = QApp.new(std.heap.page_allocator, &argc, &argv);
+    defer app.delete();
+    app.setStyleSheet(@embedFile("../styles/main.qss") ++ @embedFile("../styles/dark.theme.qss"));
+
+    const io = std.testing.io;
+    const examples = std.Io.Dir.cwd().realPathFileAlloc(io, "examples/plugins", a) catch return error.SkipZigTest;
+    defer a.free(examples);
+    var pm = plugins.PluginManager.init(a);
+    defer pm.deinit();
+    pm.initialized = true;
+    pm.loadPlugin(examples, "showcase", false);
+    try std.testing.expectEqual(@as(usize, 1), pm.plugins.items.len);
+
+    var window: Window = undefined;
+    window.init(a, &.{}, .{ .no_animations = true, .window_width = 760, .window_height = 520 }, false, true, app);
+    defer window.deinit();
+    window.list.plugin_manager = &pm;
+    window.widget.show();
+    window.setQuery("demo:");
+    QApp.processEvents();
+    try std.testing.expect(window.list.plugin_results.items.len >= 6);
+    saveShot(&window, "01-results");
+
+    // Detail: Markdown and metadata. Esc goes back to the results, with the query kept.
+    try openShowcaseEntry(&window, "Detail view");
+    try std.testing.expect(plugin_views.active());
+    try std.testing.expect(window.search_bar.widget.isReadOnly());
+    saveShot(&window, "02-detail");
+    try std.testing.expect(plugin_views.back());
+    QApp.processEvents();
+    try std.testing.expect(!plugin_views.active());
+    try std.testing.expect(!window.search_bar.widget.isReadOnly());
+
+    // List: typing filters it, Enter opens a detail view on top, Esc twice returns.
+    try openShowcaseEntry(&window, "List with details");
+    saveShot(&window, "03-list");
+    plugin_views.filter("kiw");
+    saveShot(&window, "04-list-filtered");
+    plugin_views.enter();
+    QApp.processEvents();
+    saveShot(&window, "05-list-detail");
+    try std.testing.expect(plugin_views.back());
+    try std.testing.expect(plugin_views.active());
+    try std.testing.expect(plugin_views.back());
+    try std.testing.expect(!plugin_views.active());
+
+    try openShowcaseEntry(&window, "Emoji grid");
+    plugin_views.navigate(1);
+    saveShot(&window, "06-emoji-grid");
+    plugin_views.clear();
+
+    try openShowcaseEntry(&window, "Color grid");
+    saveShot(&window, "07-color-grid");
+    plugin_views.clear();
+
+    // Form: an empty required field stops the submit with a toast; a filled one goes through
+    // and the plugin replaces the form with a detail view.
+    try openShowcaseEntry(&window, "Form");
+    saveShot(&window, "08-form");
+    plugin_views.submit();
+    QApp.processEvents();
+    try std.testing.expect(plugin_views.active());
+    saveShot(&window, "09-form-required");
+    plugin_views.setFieldText(0, "Groceries");
+    plugin_views.submit();
+    QApp.processEvents();
+    saveShot(&window, "10-form-saved");
+    try std.testing.expect(plugin_views.back());
+    try std.testing.expect(!plugin_views.active());
+
+    // Live search: on_search rebuilds the list through replace_view, keeping the view stack flat.
+    try openShowcaseEntry(&window, "Live search");
+    window.search_bar.setText("7");
+    plugin_views.filter("7");
+    QApp.processEvents();
+    saveShot(&window, "11-live-search");
+    try std.testing.expect(plugin_views.back());
+    try std.testing.expect(!plugin_views.active());
+}
+
 test "actions temporarily replace and restore the preview pane" {
     const a = std.testing.allocator;
     var argc: i32 = 1;
@@ -177,9 +292,14 @@ fn onBackdropMove(_: qt.QWidget, _: qt.QMoveEvent) callconv(.c) void {
 fn onSearchDebounced(text: []const u8) void {
     if (@import("file_actions.zig").isOpen()) return;
     @import("action_menu.zig").close();
+    if (plugin_views.active()) {
+        plugin_views.filter(text);
+        return;
+    }
     g_window.list.setFilter(text);
     if (g_window.list.plugin_manager) |pm| {
         pm.dispatchIdle();
+        afterPluginHook();
     }
 }
 
@@ -187,12 +307,18 @@ fn onHttpComplete() void {
     if (@import("file_actions.zig").isOpen()) return;
     if (g_window.list.plugin_manager) |pm| {
         pm.dispatchIdle();
+        afterPluginHook();
         if (pm.pending_query) |query| {
             pm.pending_query = null;
             defer pm.allocator.free(query);
             onQueryRequested(query);
         }
     }
+}
+
+/// Shows the views and toasts a plugin hook queued. Closing stays with the caller, as before.
+fn afterPluginHook() void {
+    _ = plugin_views.apply();
 }
 
 fn onQueryRequested(text: []const u8) void {
@@ -379,6 +505,10 @@ pub const Window = struct {
         content_layout.setSpacing(0);
         content_layout.addWidget(list.view);
         main_layout.addWidget(content);
+        // Plugin views (plugin_views.zig) take the list's place while they're open.
+        const views_container = QWidget.new(window);
+        const views_layout = QVBoxLayout.new(views_container);
+        main_layout.addWidget(views_container);
 
         self.* = .{
             .allocator = allocator,
@@ -397,6 +527,17 @@ pub const Window = struct {
         }
         List.setOnItemFocused(onItemFocused);
         self.list.on_query_requested = onQueryRequested;
+        self.list.after_plugin_hook = afterPluginHook;
+        plugin_views.init(.{
+            .window = window,
+            .container = views_container,
+            .layout = views_layout,
+            .content = content,
+            .search = self.search_bar.widget,
+            .manager = &self.list.plugin_manager,
+            .default_placeholder = lang.get().search_placeholder,
+            .set_query = onQueryRequested,
+        });
         self.search_bar.setup();
 
         if (!no_bottom_bar) {
@@ -536,6 +677,7 @@ pub const Window = struct {
     }
 
     pub fn deinit(self: *Window) void {
+        plugin_views.deinit();
         @import("action_menu.zig").on_visibility_changed = null;
         @import("action_menu.zig").close();
         @import("file_actions.zig").parent = null;

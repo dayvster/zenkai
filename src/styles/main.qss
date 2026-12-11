@@ -150,3 +150,82 @@ QWidget#filePreview QPlainTextEdit {
 }
 
 #actionMenuSearch::placeholder { color: palette(placeholder-text); }
+
+/* Plugin views (src/ui/plugin_views.zig). */
+#pluginMarkdown {
+    border: none;
+    background: transparent;
+    padding: 8px 12px;
+}
+#pluginMetadata {
+    border-left: 1px solid palette(mid);
+}
+#pluginMetadataLabel {
+    background: transparent;
+    color: palette(placeholder-text);
+    font-size: 11px;
+}
+#pluginMetadataValue {
+    background: transparent;
+}
+#pluginGrid {
+    border: none;
+    padding: 8px;
+    outline: none;
+}
+#pluginGrid::item {
+    border-radius: 8px;
+    padding: 4px;
+}
+#pluginGrid::item:selected, #pluginGrid::item:hover {
+    background: rgba(128, 128, 128, 0.26);
+}
+#pluginGrid QScrollBar:vertical {
+    background: transparent;
+    width: 6px;
+}
+#pluginGrid QScrollBar::handle:vertical {
+    background: palette(mid);
+    border-radius: 3px;
+    min-height: 24px;
+}
+#pluginGrid QScrollBar::add-line:vertical, #pluginGrid QScrollBar::sub-line:vertical {
+    height: 0;
+}
+#pluginGrid QScrollBar::add-page:vertical, #pluginGrid QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+#pluginForm, #pluginFormBody {
+    border: none;
+    background: transparent;
+}
+#pluginFormBody QLineEdit, #pluginFormBody QPlainTextEdit, #pluginFormBody QComboBox {
+    border: 1px solid palette(mid);
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+#pluginFormBody QLineEdit:focus, #pluginFormBody QPlainTextEdit:focus, #pluginFormBody QComboBox:focus {
+    border-color: palette(highlight);
+}
+#pluginFormHint {
+    background: transparent;
+    color: palette(placeholder-text);
+    font-size: 11px;
+}
+#toastInfo, #toastSuccess, #toastFailure {
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-weight: 600;
+}
+#toastInfo {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+}
+#toastSuccess {
+    background: #2e7d4f;
+    color: white;
+}
+#toastFailure {
+    background: #b23a3a;
+    color: white;
+}
