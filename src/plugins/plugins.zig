@@ -43,11 +43,13 @@ const loader = @import("loader.zig");
 const filesystem = @import("filesystem.zig");
 pub const files = filesystem;
 pub const views = @import("views.zig");
+pub const registry = @import("registry.zig");
 
 test {
     std.testing.refAllDecls(utils.app_icons);
     std.testing.refAllDecls(filesystem);
     std.testing.refAllDecls(views);
+    std.testing.refAllDecls(registry);
 }
 
 pub const Manifest = types.Manifest;

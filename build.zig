@@ -326,6 +326,16 @@ pub fn build(b: *std.Build) !void {
     b.step("test-benchmark", "Run benchmark statistics tests").dependOn(&b.addRunArtifact(benchmark_tests).step);
 
     // Emoji table generator for the emoji plugin. Runs on the host:
+    const plugin_index = b.addExecutable(.{ .name = "plugin-index", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/plugin_index/main.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    }) });
+    const run_plugin_index = b.addRunArtifact(plugin_index);
+    run_plugin_index.setCwd(b.path("."));
+    run_plugin_index.addPassthruArgs();
+    b.step("plugin-index", "Write index.json for a plugin registry folder").dependOn(&run_plugin_index.step);
+
     // zig build gen-emoji -- emoji-test.txt en.xml external/plugins/emoji/main.lua
     const emoji_gen_module = b.createModule(.{
         .root_source_file = b.path("tools/emoji/generate.zig"),
