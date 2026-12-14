@@ -92,6 +92,7 @@ const fields = [_]Field{
     .{ .key = "file_previews", .card = .results },
     .{ .key = "fallback_search", .card = .results },
     .{ .key = "search_engine", .card = .results, .choices = &web_search.engine_names },
+    .{ .key = "system_commands", .card = .results },
     .{ .key = "no_animations", .card = .motion },
     .{ .key = "animation_interval", .card = .motion, .max = 2000, .suffix = " ms" },
     .{ .key = "animation_easing", .card = .motion, .choices = &EasingType.names },

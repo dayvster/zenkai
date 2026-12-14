@@ -159,6 +159,7 @@ pub fn build(b: *std.Build) !void {
         exe.root_module.linkSystemLibrary("advapi32", .{});
         exe.root_module.linkSystemLibrary("ole32", .{});
         exe.root_module.linkSystemLibrary("oleaut32", .{});
+        exe.root_module.linkSystemLibrary("powrprof", .{});
     } else {
         exe.root_module.linkSystemLibrary("m", .{});
     }

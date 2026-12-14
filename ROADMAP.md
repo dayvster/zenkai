@@ -27,8 +27,8 @@ Ideas and pull requests for anything on this list are welcome; see [CONTRIBUTING
 
 ## Up next
 
-- [ ] **System commands.** Lock, sleep, log out, restart, shut down and empty trash in the main
-      search, for every desktop. Today only the Hyprland plugin has lock and sleep.
+- [x] **System commands.** Lock, sleep, log out, restart, shut down and empty trash in the main
+      search, on Windows, macOS and every Linux desktop.
 - [ ] **Paste from clipboard history** straight into the window you came from, instead of
       copying it back first.
 

@@ -21,9 +21,11 @@ const QFont = qt.QFont;
 const QApp = qt.QApplication;
 const animation = @import("animation.zig");
 const icon_loader = @import("icon_loader.zig");
+const action_icons = @import("action_icons.zig");
 const benchmark = @import("../debug/startup_benchmark.zig");
 const window_search = @import("../core/window_search.zig");
 const web_search = @import("../core/web_search.zig");
+const system_commands = @import("../core/system_commands.zig");
 
 pub const ListItemAction = plugins.ResultAction;
 
@@ -144,6 +146,48 @@ test "the web search row appears only when nothing else matches" {
     list.web_search = null;
     list.setFilter("how tall is everest");
     try std.testing.expectEqual(@as(usize, 0), list.indices.items.len);
+}
+
+test "system commands follow the apps and ask before shutting down" {
+    const a = std.testing.allocator;
+    var argc: i32 = 1;
+    var arg = "zenkai".*;
+    var argv = [_][:0]u8{&arg};
+    const app = QApp.new(std.heap.page_allocator, &argc, &argv);
+    defer app.delete();
+    var items = [_]ListItem{.{ .name = "Shotwell", .cmd = "", .icon = "" }};
+    var list = List.fromItems(a, &items, 32);
+    defer list.view.delete();
+    defer list.deinit();
+    list.adoptGList();
+    // Pretend every tool is installed, so this runs the same on any machine.
+    list.system = .{ .enabled = true, .available = @splat(true) };
+    list.web_search = .{ .engine = web_search.find("duckduckgo") };
+
+    list.setFilter("sh");
+    try std.testing.expectEqual(@as(usize, 2), list.indices.items.len);
+    try std.testing.expect(list.indices.items[0] == .item);
+    try std.testing.expect(list.indices.items[1].system == .shut_down);
+
+    // The first Enter only arms it; this test must never get to the second.
+    list.selectRow(1);
+    list.launchSelected();
+    try std.testing.expectEqual(system_commands.Command.shut_down, list.system.armed.?);
+    try std.testing.expectEqualStrings("Press Enter again to shut down", list.system.label(.shut_down));
+    list.selectRow(0);
+    try std.testing.expect(list.system.armed == null);
+    list.setFilter("shutdown");
+    try std.testing.expect(list.system.armed == null);
+    try std.testing.expect(list.indices.items[0].system == .shut_down);
+
+    // A matching command keeps the web search fallback away.
+    list.setFilter("reboot");
+    try std.testing.expectEqual(@as(usize, 1), list.indices.items.len);
+    try std.testing.expect(list.indices.items[0].system == .restart);
+
+    list.system.enabled = false;
+    list.setFilter("reboot");
+    try std.testing.expect(list.indices.items[0] == .web_search);
 }
 
 test "a pick hook receives entries instead of launching them, and null for typed text" {
@@ -321,6 +365,13 @@ fn tryLoadPluginIcon(icon_name: []const u8) QIcon {
     return makeFallbackIcon("pl");
 }
 
+// From src/assets/icons/system, in the theme's text color; an empty SVG falls back to the icon theme.
+fn loadSystemIcon(view: QListView, command: system_commands.Command) QIcon {
+    const details = system_commands.info(command);
+    if (action_icons.themed(view, details.svg, @floatFromInt(g_icon_size))) |icon| return icon;
+    return tryLoadPluginIcon(details.icon);
+}
+
 pub const ListItem = de.ListItem;
 
 const DataSource = union(enum) {
@@ -345,6 +396,7 @@ pub const IndexEntry = union(enum) {
     window: usize,
     window_message,
     web_search,
+    system: system_commands.Command,
 };
 
 fn freePluginResults(allocator: std.mem.Allocator, results: *std.ArrayList(plugins.PluginResult)) void {
@@ -392,6 +444,13 @@ fn onCurrentChanged(_: QListView, current: QModelIndex, _: QModelIndex) callconv
     if (urow >= list.indices.items.len) return;
 
     const entry = list.indices.items[urow];
+    // Moving off an armed command disarms it: the next Enter there asks again.
+    if (list.system.armed) |armed| {
+        if (entry != .system or entry.system != armed) {
+            list.system.armed = null;
+            list.view.viewport().update();
+        }
+    }
     switch (entry) {
         .item => |item_idx| {
             const items = switch (list.source) {
@@ -409,7 +468,7 @@ fn onCurrentChanged(_: QListView, current: QModelIndex, _: QModelIndex) callconv
             g_current_item_actions = list.plugin_results.items[i].actions.items;
             if (g_on_item_focused) |cb| cb(0, g_current_item_actions);
         },
-        .window, .window_message, .web_search => {
+        .window, .window_message, .web_search, .system => {
             g_current_item_actions = &.{};
             if (g_on_item_focused) |cb| cb(0, &.{});
         },
@@ -441,7 +500,7 @@ fn onData(
         const cache = switch (entry) {
             .item => &list.item_icons,
             .plugin => &list.plugin_icons,
-            .window, .window_message, .web_search => &list.window_icons,
+            .window, .window_message, .web_search, .system => &list.window_icons,
         };
         const key = switch (entry) {
             .item => |i| i,
@@ -449,6 +508,7 @@ fn onData(
             .window => |i| i,
             .window_message => std.math.maxInt(usize),
             .web_search => std.math.maxInt(usize) - 1,
+            .system => |command| std.math.maxInt(usize) - 2 - @as(usize, @backingInt(command)),
         };
         if (cache.get(key)) |icon| return icon.toQVariant();
         if (g_painting_row == null or g_painting_row.? != row)
@@ -462,6 +522,7 @@ fn onData(
             .window => |i| tryLoadPluginIcon(list.window_search.snapshot.windows.items[i].icon),
             .window_message => tryLoadPluginIcon("dialog-information"),
             .web_search => tryLoadPluginIcon("system-search"),
+            .system => |command| loadSystemIcon(list.view, command),
         };
         cache.put(list.allocator, key, icon) catch {
             defer icon.delete();
@@ -498,6 +559,9 @@ fn onData(
                 return QVariant.new24(text);
             }
         },
+        .system => |command| {
+            if (role == 0) return QVariant.new24(list.system.label(command));
+        },
     }
 
     return QVariant.new();
@@ -511,11 +575,11 @@ const FreqSortContext = struct {
 fn freqLessThan(ctx: FreqSortContext, a: IndexEntry, b: IndexEntry) bool {
     const item_a = switch (a) {
         .item => |i| i,
-        .plugin, .window, .window_message, .web_search => return false,
+        .plugin, .window, .window_message, .web_search, .system => return false,
     };
     const item_b = switch (b) {
         .item => |i| i,
-        .plugin, .window, .window_message, .web_search => return true,
+        .plugin, .window, .window_message, .web_search, .system => return true,
     };
     const key_a = switch (ctx.source.*) {
         .desktop_apps => |apps| apps[item_a].name,
@@ -545,6 +609,7 @@ pub const List = struct {
     run_mode: bool = false,
     window_search: window_search.Search = .{},
     web_search: ?WebSearch = null,
+    system: system_commands.Search = .{},
     query: std.ArrayList(u8) = .empty,
     window_icons: std.AutoHashMapUnmanaged(usize, QIcon) = .empty,
     item_icons: std.AutoHashMapUnmanaged(usize, QIcon) = .empty,
@@ -656,6 +721,7 @@ pub const List = struct {
         self.indices.clearRetainingCapacity();
         self.query.clearRetainingCapacity();
         self.query.appendSlice(self.allocator, std.mem.trim(u8, text, " \t\r\n")) catch {};
+        self.system.armed = null;
 
         if (self.run_mode) {
             return;
@@ -708,21 +774,29 @@ pub const List = struct {
             }
         }
 
-        const plugin_count = if (self.plugin_manager != null and text.len > 0) blk: {
+        const item_count = self.indices.items.len;
+
+        // After the apps, so typing "sh" for a shell still puts the shell first.
+        if (self.on_pick == null) {
+            for (system_commands.all) |command| {
+                if (self.system.offers(command, self.query.items))
+                    self.indices.append(self.allocator, .{ .system = command }) catch {};
+            }
+        }
+
+        if (self.plugin_manager != null and text.len > 0) {
             const pm = self.plugin_manager.?;
             pm.queryAll(text, &self.plugin_results);
             for (0..self.plugin_results.items.len) |plugin_index| {
                 self.indices.append(self.allocator, IndexEntry{ .plugin = plugin_index }) catch |err| log.info("OOM in setFilter: {}", .{err});
             }
-            break :blk self.plugin_results.items.len;
-        } else 0;
+        }
 
         if (self.indices.items.len == 0 and self.query.items.len > 0 and self.web_search != null and self.on_pick == null) {
             self.indices.append(self.allocator, .web_search) catch {};
         }
 
         if (self.frequency_store) |store| {
-            const item_count = self.indices.items.len - plugin_count;
             if (item_count > 1) {
                 const ctx = FreqSortContext{ .store = store, .source = &self.source };
                 std.sort.insertion(IndexEntry, self.indices.items[0..item_count], ctx, freqLessThan);
@@ -873,6 +947,17 @@ pub const List = struct {
                     return;
                 };
             },
+            .system => |command| {
+                const outcome = self.system.activate(command, self.allocator) catch |err| {
+                    log.info("{s} failed: {}", .{ system_commands.info(command).title, err });
+                    return;
+                };
+                if (outcome == .armed) {
+                    // The row now reads "Press Enter again to ...".
+                    self.view.viewport().update();
+                    return;
+                }
+            },
         }
         animation.animateFadeOutAndClose();
     }
@@ -910,6 +995,7 @@ pub const List = struct {
             .window => |i| self.window_search.snapshot.windows.items[i].title,
             .window_message => self.window_search.message orelse "",
             .web_search => self.query.items,
+            .system => |command| system_commands.info(command).title,
         };
     }
 

@@ -270,6 +270,7 @@ test {
         std.testing.refAllDecls(@import("core/clipboard_history.zig"));
     }
     std.testing.refAllDecls(@import("ui/list.zig"));
+    std.testing.refAllDecls(@import("core/system_commands.zig"));
     std.testing.refAllDecls(@import("ui/window.zig"));
     std.testing.refAllDecls(@import("plugin_cli.zig"));
     std.testing.refAllDecls(@import("ui/action_menu.zig"));
@@ -452,6 +453,7 @@ pub fn main(init: std.process.Init) !void {
     ui.renderList(&window, init.gpa, items, ctx.visual, !ctx.cfg.no_bottom_bar, ctx.cfg.no_icons or (ctx.cfg.dmenu and !dmenu_icons), ctx.app);
     window.list.plugin_manager = if (pm) |*p| p else null;
     window.list.window_search.enabled = !ctx.cfg.no_window_switcher and !ctx.cfg.run_mode and !ctx.cfg.dmenu;
+    window.list.system.enabled = ctx.visual.system_commands and !ctx.cfg.dmenu and !ctx.cfg.run_mode;
     if (ctx.visual.fallback_search and !ctx.cfg.dmenu and !ctx.cfg.run_mode) {
         window.list.web_search = .{
             .engine = @import("core/web_search.zig").find(ctx.visual.search_engine),

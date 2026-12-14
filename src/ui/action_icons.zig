@@ -80,16 +80,16 @@ fn render(svg: []const u8, color: ?[]const u8, extent: i32, bounds: qt.QRectF) ?
     return pixmap;
 }
 
-/// Physical pixel size of a 24px icon on `widget`'s screen.
-fn extentFor(widget: anytype) i32 {
+/// Physical pixel size of a `size`px icon on `widget`'s screen.
+fn extentFor(widget: anytype, size: f64) i32 {
     const ratio = @max(widget.screen().devicePixelRatio(), 1.0);
-    return @intFromFloat(@round(24.0 * ratio));
+    return @intFromFloat(@round(size * ratio));
 }
 
 /// Renders an SVG that isn't one of the embedded action icons with `currentColor` set to
 /// `color` (a `#rrggbb` string) in every state, at the same HiDPI-aware size as `load`.
 pub fn tinted(widget: anytype, svg: []const u8, color: []const u8) ?qt.QIcon {
-    const extent = extentFor(widget);
+    const extent = extentFor(widget, 24);
     const bounds = qt.QRectF.new6(0, 0, @floatFromInt(extent), @floatFromInt(extent));
     defer bounds.delete();
     const pixmap = render(svg, color, extent, bounds) orelse return null;
@@ -102,10 +102,14 @@ pub fn tinted(widget: anytype, svg: []const u8, color: []const u8) ?qt.QIcon {
 /// `currentColor`/`inherit` resolves to the menu's text color; selected items
 /// use the highlighted text color.
 pub fn load(menu: anytype, name: []const u8) ?qt.QIcon {
-    const svg = find(name) orelse return null;
+    return themed(menu, find(name) orelse return null, 24);
+}
+
+/// Like `load`, for any SVG and at `size` logical pixels.
+pub fn themed(menu: anytype, svg: []const u8, size: f64) ?qt.QIcon {
     if (svg.len == 0) return null;
 
-    const extent = extentFor(menu);
+    const extent = extentFor(menu, size);
     const bounds = qt.QRectF.new6(0, 0, @floatFromInt(extent), @floatFromInt(extent));
     defer bounds.delete();
 

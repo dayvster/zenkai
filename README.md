@@ -983,6 +983,41 @@ exact native window reference until the list is refreshed. The macOS and Linux
 backends have not been tested on a live desktop
 from this Windows development environment.
 
+### System commands
+
+Type `lock`, `sleep`, `log out`, `restart`, `shut down` or `empty trash` in the
+search (or `reboot`, `shutdown`, `power off`, `sign out`, `suspend`, `recycle bin`).
+They show up after your apps, so typing `sh` still puts a shell first. Log out,
+restart, shut down and empty trash are hard to take back, so the first Enter
+only changes the row to "Press Enter again to ..."; moving off the row or typing
+cancels it. Turn them off with `system_commands = false` or in the settings
+window. The icons are SVGs in
+[src/assets/icons/system](src/assets/icons/system); replace one and rebuild.
+
+| Platform | How |
+| --- | --- |
+| Windows | Win32 calls: `LockWorkStation`, `SetSuspendState`, `ExitWindowsEx`, `SHEmptyRecycleBinW`. |
+| macOS | The menu bar's lock, `pmset sleepnow`, Apple events to `loginwindow` (no 60-second countdown), and Finder for the trash. Finder asks once for Automation permission. |
+| Linux | See below. |
+
+On Linux the distribution doesn't matter. What changes from one system to the
+next is:
+
+- **The init system**, for sleep, restart and shut down: `systemctl` where
+  systemd runs, `loginctl` from elogind elsewhere (Void, Artix, Alpine, Gentoo
+  with OpenRC).
+- **The desktop**, for lock and log out. zenkai reads it from the Hyprland,
+  niri, sway and i3 sockets, then `XDG_CURRENT_DESKTOP`, and uses that
+  desktop's own tool: `hyprlock`, `swaylock`, `i3lock`, `xflock4`,
+  `gnome-session-quit`, KDE's `org.kde.Shutdown` over D-Bus, and so on. Lock
+  falls back to `loginctl lock-session`, which GNOME, KDE, hypridle and
+  swayidle all listen to; log out falls back to ending the logind session.
+- **Nothing**, for the trash: `gio trash --empty` when GLib is installed,
+  otherwise zenkai empties the freedesktop trash folders itself, in your home
+  and on mounted drives.
+
+A command whose tools aren't installed doesn't show up at all.
+
 ### Automatic URL suggestions
 
 URL suggestions display the system default browser's icon, separately for HTTP

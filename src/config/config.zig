@@ -36,6 +36,8 @@ pub const VisualConfig = struct {
     fallback_search: bool = true,
     // A name from web_search.engines, or a URL with %s where the query goes.
     search_engine: ?[]const u8 = null,
+    // Lock, sleep, log out, restart, shut down and empty trash in the main search.
+    system_commands: bool = true,
 
     pub fn deinit(self: *VisualConfig, allocator: std.mem.Allocator) void {
         if (self.theme) |v| allocator.free(v);
@@ -252,6 +254,7 @@ pub fn loadConfig(allocator: std.mem.Allocator, config_path: []const u8) !Visual
         if (std.mem.eql(u8, key, "background_service")) cfg.background_service = std.mem.eql(u8, val, "true");
         if (std.mem.eql(u8, key, "fallback_search")) cfg.fallback_search = std.mem.eql(u8, val, "true");
         if (std.mem.eql(u8, key, "search_engine")) cfg.search_engine = parseTomlString(allocator, val);
+        if (std.mem.eql(u8, key, "system_commands")) cfg.system_commands = std.mem.eql(u8, val, "true");
         if (std.mem.eql(u8, key, "disabled_plugins")) {
             const names = parseNameList(allocator, val) catch continue;
             for (cfg.disabled_plugins) |name| allocator.free(name);
