@@ -20,6 +20,7 @@ const lang = @import("lang");
 const service = @import("core/service.zig");
 const resident = @import("ui/resident.zig");
 const clipboard_history = @import("core/clipboard_history.zig");
+const shortcuts = @import("core/shortcuts.zig");
 
 var g_app_refresh_window: ?*ui.Window = null;
 var g_app_refresh_timer: ?qt.QTimer = null;
@@ -273,6 +274,7 @@ test {
     std.testing.refAllDecls(@import("core/system_commands.zig"));
     std.testing.refAllDecls(@import("core/paste.zig"));
     std.testing.refAllDecls(@import("ui/paste.zig"));
+    std.testing.refAllDecls(@import("core/shortcuts.zig"));
     std.testing.refAllDecls(@import("ui/window.zig"));
     std.testing.refAllDecls(@import("plugin_cli.zig"));
     std.testing.refAllDecls(@import("ui/action_menu.zig"));
@@ -494,6 +496,17 @@ pub fn main(init: std.process.Init) !void {
     defer window.deinit();
     benchmark.attach(ctx.app, window.widget, window.list.view.viewport(), window.search_bar.widget);
     defer benchmark.deinit();
+
+    // Before the first search, so the favourites are there when the window opens.
+    var shortcut_store = shortcuts.Shortcuts.init(init.gpa);
+    defer shortcut_store.deinit();
+    if (!use_menus and !ctx.cfg.run_mode) {
+        if (config.configDir(init.gpa)) |dir| {
+            defer init.gpa.free(dir);
+            shortcut_store.load(dir);
+            window.list.shortcuts = &shortcut_store;
+        } else |_| {}
+    }
 
     const can_use_app_cache = !skip_desktop and !ctx.cfg.show_actions and !ctx.cfg.actions_bottombar;
     var refresh_apps = !skip_desktop;

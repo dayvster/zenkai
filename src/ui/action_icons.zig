@@ -23,6 +23,9 @@ const assets = [_]Asset{
     .{ .name = "edit-copy-command", .svg = @embedFile("../assets/icons/actions/edit-copy-command.svg") },
     .{ .name = "dialog-information", .svg = @embedFile("../assets/icons/actions/dialog-information.svg") },
     .{ .name = "view-refresh", .svg = @embedFile("../assets/icons/actions/view-refresh.svg") },
+    .{ .name = "starred", .svg = @embedFile("../assets/icons/actions/starred.svg") },
+    .{ .name = "non-starred", .svg = @embedFile("../assets/icons/actions/non-starred.svg") },
+    .{ .name = "tag", .svg = @embedFile("../assets/icons/actions/tag.svg") },
     .{ .name = "application-x-executable", .svg = @embedFile("../assets/icons/actions/application-x-executable.svg") },
 };
 

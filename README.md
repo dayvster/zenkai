@@ -1048,6 +1048,34 @@ next is:
 
 A command whose tools aren't installed doesn't show up at all.
 
+### Aliases and favourites
+
+Open the actions menu (Ctrl+K) on an app or a system command and pick **Add to
+Favourites** or **Add Alias**. Favourites come first when the search is empty,
+in the order you added them. An alias is one word: type it and its target is
+the first result, so `ff` then Enter opens Firefox. Both are kept in
+`~/.config/zenkai/shortcuts.conf` (`%APPDATA%\zenkai` on Windows), which you
+can also edit by hand:
+
+```
+alias ff = app:Firefox
+alias c = query:clip:
+alias pw = run:systemctl --user restart pipewire
+favourite app:Firefox
+favourite system:lock
+```
+
+| Target | What it does |
+| --- | --- |
+| `app:NAME` | Launches the app shown under that name. |
+| `system:NAME` | Runs `lock`, `sleep`, `log_out`, `restart`, `shut_down` or `empty_trash`. |
+| `query:TEXT` | Puts the text in the search bar, such as a plugin's prefix. |
+| `run:COMMAND` | Runs a shell command. |
+
+An app that's no longer installed is skipped, not shown as a broken row.
+zenkai rewrites the file when you change something from the actions menu, so
+comments you add are not kept.
+
 ### Automatic URL suggestions
 
 URL suggestions display the system default browser's icon, separately for HTTP

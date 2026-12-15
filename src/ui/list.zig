@@ -26,6 +26,7 @@ const benchmark = @import("../debug/startup_benchmark.zig");
 const window_search = @import("../core/window_search.zig");
 const web_search = @import("../core/web_search.zig");
 const system_commands = @import("../core/system_commands.zig");
+const shortcuts = @import("../core/shortcuts.zig");
 
 pub const ListItemAction = plugins.ResultAction;
 
@@ -188,6 +189,77 @@ test "system commands follow the apps and ask before shutting down" {
     list.system.enabled = false;
     list.setFilter("reboot");
     try std.testing.expect(list.indices.items[0] == .web_search);
+}
+
+test "favourites lead an empty search and an alias typed in full leads its search" {
+    const a = std.testing.allocator;
+    var argc: i32 = 1;
+    var arg = "zenkai".*;
+    var argv = [_][:0]u8{&arg};
+    const app = QApp.new(std.heap.page_allocator, &argc, &argv);
+    defer app.delete();
+    var items = [_]ListItem{
+        .{ .name = "Alacritty", .cmd = "", .icon = "" },
+        .{ .name = "Firefox", .cmd = "", .icon = "" },
+        .{ .name = "Fish", .cmd = "", .icon = "" },
+    };
+    var list = List.fromItems(a, &items, 32);
+    defer list.view.delete();
+    defer list.deinit();
+    list.adoptGList();
+    list.system = .{ .enabled = true, .available = @splat(true) };
+    list.web_search = .{ .engine = web_search.find("duckduckgo") };
+    var store = shortcuts.Shortcuts.init(a);
+    defer store.deinit();
+    store.parse(
+        \\alias ff = app:Firefox
+        \\alias c = query:clip:
+        \\alias f = run:notify-send hi
+        \\favourite system:lock
+        \\favourite app:Firefox
+        \\favourite app:Uninstalled
+    );
+    list.shortcuts = &store;
+
+    list.setFilter("");
+    try std.testing.expectEqual(@as(usize, 4), list.indices.items.len);
+    try std.testing.expect(list.indices.items[0].system == .lock);
+    try std.testing.expectEqual(@as(usize, 1), list.indices.items[1].item);
+    try std.testing.expectEqual(@as(usize, 0), list.indices.items[2].item);
+    try std.testing.expectEqual(@as(usize, 2), list.indices.items[3].item);
+
+    // Aliases ignore case, and keep the web search away.
+    list.setFilter("FF");
+    try std.testing.expectEqual(@as(usize, 1), list.indices.items.len);
+    try std.testing.expectEqual(@as(usize, 1), list.indices.items[0].item);
+
+    // The alias goes before the names that contain the keyword, without repeating them.
+    list.setFilter("f");
+    try std.testing.expect(list.indices.items[0] == .shortcut);
+    try std.testing.expectEqualStrings("notify-send hi", list.shortcut_targets.items[0].value);
+    try std.testing.expectEqual(@as(usize, 3), list.indices.items.len);
+
+    const Queries = struct {
+        var last: []const u8 = "";
+        fn requested(text: []const u8) void {
+            last = text;
+        }
+    };
+    list.on_query_requested = Queries.requested;
+    list.setFilter("c");
+    try std.testing.expect(list.indices.items[0] == .shortcut);
+    list.selectFirst();
+    list.launchSelected();
+    try std.testing.expectEqualStrings("clip:", Queries.last);
+
+    try std.testing.expect(list.targetOf(.{ .item = 1 }).?.eql(.{ .kind = .app, .value = "Firefox" }));
+    try std.testing.expect(list.targetOf(.{ .system = .sleep }).?.eql(.{ .kind = .system, .value = "sleep" }));
+    try std.testing.expect(list.targetOf(.web_search) == null);
+
+    list.system.enabled = false;
+    list.setFilter("");
+    try std.testing.expectEqual(@as(usize, 1), list.indices.items[0].item);
+    try std.testing.expectEqual(@as(usize, 3), list.indices.items.len);
 }
 
 test "a pick hook receives entries instead of launching them, and null for typed text" {
@@ -397,6 +469,8 @@ pub const IndexEntry = union(enum) {
     window_message,
     web_search,
     system: system_commands.Command,
+    /// A query or run target from an alias or favourite, in `List.shortcut_targets`.
+    shortcut: usize,
 };
 
 fn freePluginResults(allocator: std.mem.Allocator, results: *std.ArrayList(plugins.PluginResult)) void {
@@ -468,7 +542,7 @@ fn onCurrentChanged(_: QListView, current: QModelIndex, _: QModelIndex) callconv
             g_current_item_actions = list.plugin_results.items[i].actions.items;
             if (g_on_item_focused) |cb| cb(0, g_current_item_actions);
         },
-        .window, .window_message, .web_search, .system => {
+        .window, .window_message, .web_search, .system, .shortcut => {
             g_current_item_actions = &.{};
             if (g_on_item_focused) |cb| cb(0, &.{});
         },
@@ -500,7 +574,7 @@ fn onData(
         const cache = switch (entry) {
             .item => &list.item_icons,
             .plugin => &list.plugin_icons,
-            .window, .window_message, .web_search, .system => &list.window_icons,
+            .window, .window_message, .web_search, .system, .shortcut => &list.window_icons,
         };
         const key = switch (entry) {
             .item => |i| i,
@@ -509,6 +583,7 @@ fn onData(
             .window_message => std.math.maxInt(usize),
             .web_search => std.math.maxInt(usize) - 1,
             .system => |command| std.math.maxInt(usize) - 2 - @as(usize, @backingInt(command)),
+            .shortcut => |i| std.math.maxInt(usize) - 16 - i,
         };
         if (cache.get(key)) |icon| return icon.toQVariant();
         if (g_painting_row == null or g_painting_row.? != row)
@@ -523,6 +598,10 @@ fn onData(
             .window_message => tryLoadPluginIcon("dialog-information"),
             .web_search => tryLoadPluginIcon("system-search"),
             .system => |command| loadSystemIcon(list.view, command),
+            .shortcut => |i| tryLoadPluginIcon(switch (list.shortcut_targets.items[i].kind) {
+                .query => "system-search",
+                else => "utilities-terminal",
+            }),
         };
         cache.put(list.allocator, key, icon) catch {
             defer icon.delete();
@@ -562,6 +641,9 @@ fn onData(
         .system => |command| {
             if (role == 0) return QVariant.new24(list.system.label(command));
         },
+        .shortcut => |i| {
+            if (role == 0) return QVariant.new24(list.shortcut_targets.items[i].value);
+        },
     }
 
     return QVariant.new();
@@ -575,11 +657,11 @@ const FreqSortContext = struct {
 fn freqLessThan(ctx: FreqSortContext, a: IndexEntry, b: IndexEntry) bool {
     const item_a = switch (a) {
         .item => |i| i,
-        .plugin, .window, .window_message, .web_search, .system => return false,
+        .plugin, .window, .window_message, .web_search, .system, .shortcut => return false,
     };
     const item_b = switch (b) {
         .item => |i| i,
-        .plugin, .window, .window_message, .web_search, .system => return true,
+        .plugin, .window, .window_message, .web_search, .system, .shortcut => return true,
     };
     const key_a = switch (ctx.source.*) {
         .desktop_apps => |apps| apps[item_a].name,
@@ -610,6 +692,11 @@ pub const List = struct {
     window_search: window_search.Search = .{},
     web_search: ?WebSearch = null,
     system: system_commands.Search = .{},
+    /// Aliases and favourites; null in dmenu, menu and run modes.
+    shortcuts: ?*shortcuts.Shortcuts = null,
+    /// Query and run targets shown by `.shortcut` rows, borrowed from `shortcuts` until the
+    /// next `setFilter`.
+    shortcut_targets: std.ArrayList(shortcuts.Target) = .empty,
     query: std.ArrayList(u8) = .empty,
     window_icons: std.AutoHashMapUnmanaged(usize, QIcon) = .empty,
     item_icons: std.AutoHashMapUnmanaged(usize, QIcon) = .empty,
@@ -737,9 +824,12 @@ pub const List = struct {
         }
 
         const count = self.sourceLen();
+        // An alias typed in full, or the favourites when nothing is typed, go first and stay
+        // out of the sorting by use below.
+        self.appendShortcuts(text.len == 0);
+        const pinned = self.indices.items.len;
         if (text.len == 0) {
-            for (0..count) |i|
-                self.indices.append(self.allocator, IndexEntry{ .item = i }) catch |err| log.info("OOM in setFilter: {}", .{err});
+            for (0..count) |i| self.appendUnpinned(.{ .item = i }, pinned);
         } else {
             var lower_text_buf: [256]u8 = undefined;
             const lower_text = if (text.len <= lower_text_buf.len) blk: {
@@ -768,9 +858,7 @@ pub const List = struct {
                     }
                 }
 
-                if (matches) {
-                    self.indices.append(self.allocator, IndexEntry{ .item = i }) catch |err| log.info("OOM in setFilter: {}", .{err});
-                }
+                if (matches) self.appendUnpinned(.{ .item = i }, pinned);
             }
         }
 
@@ -780,7 +868,7 @@ pub const List = struct {
         if (self.on_pick == null) {
             for (system_commands.all) |command| {
                 if (self.system.offers(command, self.query.items))
-                    self.indices.append(self.allocator, .{ .system = command }) catch {};
+                    self.appendUnpinned(.{ .system = command }, pinned);
             }
         }
 
@@ -797,11 +885,82 @@ pub const List = struct {
         }
 
         if (self.frequency_store) |store| {
-            if (item_count > 1) {
+            if (item_count > pinned + 1) {
                 const ctx = FreqSortContext{ .store = store, .source = &self.source };
-                std.sort.insertion(IndexEntry, self.indices.items[0..item_count], ctx, freqLessThan);
+                std.sort.insertion(IndexEntry, self.indices.items[pinned..item_count], ctx, freqLessThan);
             }
         }
+    }
+
+    fn appendShortcuts(self: *List, empty: bool) void {
+        self.shortcut_targets.clearRetainingCapacity();
+        if (self.on_pick != null) return;
+        const store = self.shortcuts orelse return;
+        if (empty) {
+            for (store.favourites.items) |target| self.appendTarget(target);
+        } else if (store.alias(self.query.items)) |target| {
+            self.appendTarget(target);
+        }
+    }
+
+    fn appendTarget(self: *List, target: shortcuts.Target) void {
+        const entry = self.resolve(target) orelse return;
+        for (self.indices.items) |each| {
+            if (std.meta.eql(each, entry)) return;
+        }
+        self.indices.append(self.allocator, entry) catch {};
+    }
+
+    /// The row a target stands for, or null when it's gone, such as an uninstalled app.
+    fn resolve(self: *List, target: shortcuts.Target) ?IndexEntry {
+        switch (target.kind) {
+            .app => {
+                for (0..self.sourceLen()) |i| {
+                    if (std.mem.eql(u8, self.sourceName(i), target.value)) return .{ .item = i };
+                }
+                return null;
+            },
+            .system => {
+                const command = std.meta.stringToEnum(system_commands.Command, target.value) orelse return null;
+                return if (self.system.isAvailable(command)) .{ .system = command } else null;
+            },
+            .query, .run => {
+                self.shortcut_targets.append(self.allocator, target) catch return null;
+                return .{ .shortcut = self.shortcut_targets.items.len - 1 };
+            },
+        }
+    }
+
+    /// Adds a row unless it is already one of the first `pinned`.
+    fn appendUnpinned(self: *List, entry: IndexEntry, pinned: usize) void {
+        for (self.indices.items[0..pinned]) |each| {
+            if (std.meta.eql(each, entry)) return;
+        }
+        self.indices.append(self.allocator, entry) catch |err| log.info("OOM in setFilter: {}", .{err});
+    }
+
+    /// What an alias or favourite would store for this row, when it can have one.
+    pub fn targetOf(self: *List, entry: IndexEntry) ?shortcuts.Target {
+        if (self.shortcuts == null or self.on_pick != null) return null;
+        return switch (entry) {
+            .item => |i| .{ .kind = .app, .value = self.sourceName(i) },
+            .system => |command| .{ .kind = .system, .value = @tagName(command) },
+            .shortcut => |i| self.shortcut_targets.items[i],
+            .plugin, .window, .window_message, .web_search => null,
+        };
+    }
+
+    /// Runs the search again, after a change to the aliases or favourites, and keeps the
+    /// selection on the same row.
+    pub fn refresh(self: *List) void {
+        const current = self.view.currentIndex();
+        const row = current.row();
+        current.delete();
+        const text = self.allocator.dupe(u8, self.query.items) catch return;
+        defer self.allocator.free(text);
+        self.setFilter(text);
+        const count: i32 = @intCast(self.indices.items.len);
+        if (count > 0) self.selectRow(std.math.clamp(row, 0, count - 1));
     }
 
     fn clearIconMap(self: *List, cache: *std.AutoHashMapUnmanaged(usize, QIcon)) void {
@@ -958,6 +1117,21 @@ pub const List = struct {
                     return;
                 }
             },
+            .shortcut => |i| {
+                const target = self.shortcut_targets.items[i];
+                switch (target.kind) {
+                    .query => {
+                        if (self.on_query_requested) |callback| callback(target.value) else self.setFilter(target.value);
+                        return;
+                    },
+                    .run => utils.execute(target.value, self.allocator) catch |err| {
+                        log.info("failed to run '{s}': {}", .{ target.value, err });
+                        return;
+                    },
+                    // These resolve to their own rows.
+                    .app, .system => return,
+                }
+            },
         }
         animation.animateFadeOutAndClose();
     }
@@ -996,6 +1170,7 @@ pub const List = struct {
             .window_message => self.window_search.message orelse "",
             .web_search => self.query.items,
             .system => |command| system_commands.info(command).title,
+            .shortcut => |i| self.shortcut_targets.items[i].value,
         };
     }
 
@@ -1006,6 +1181,7 @@ pub const List = struct {
                 .desktop_apps => |apps| apps[i].exec,
             },
             .plugin => |i| self.plugin_results.items[i].exec,
+            .shortcut => |i| if (self.shortcut_targets.items[i].kind == .run) self.shortcut_targets.items[i].value else null,
             else => null,
         };
     }
@@ -1051,6 +1227,7 @@ pub const List = struct {
         self.plugin_results.deinit(self.allocator);
         self.model.delete();
         self.indices.deinit(self.allocator);
+        self.shortcut_targets.deinit(self.allocator);
         self.query.deinit(self.allocator);
     }
 };

@@ -103,6 +103,8 @@ fn show(mode: Mode) void {
         .launcher, .clipboard => lang.get().search_placeholder,
         .window_switcher => "Search windows...",
     });
+    // Picks up aliases and favourites edited by hand since the last time.
+    if (window.list.shortcuts) |store| store.reload();
     // Reset while still hidden, so a window search doesn't list zenkai itself.
     window.setQuery(if (mode == .clipboard) "clip: " else "");
     window.place();

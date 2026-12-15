@@ -102,7 +102,12 @@ pub const Search = struct {
     available: ?[all.len]bool = null,
 
     pub fn offers(self: *Search, command: Command, query: []const u8) bool {
-        if (!self.enabled or !matches(command, query)) return false;
+        return matches(command, query) and self.isAvailable(command);
+    }
+
+    /// Whether the command is turned on and its tools are installed, whatever was typed.
+    pub fn isAvailable(self: *Search, command: Command) bool {
+        if (!self.enabled) return false;
         if (comptime builtin.os.tag != .linux) return true;
         if (self.available == null) {
             const env = Env.fromProcess();

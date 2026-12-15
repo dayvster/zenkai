@@ -6,8 +6,10 @@ const action_icons = @import("action_icons.zig");
 const info = @import("info.zig");
 const browser_actions = @import("browser_actions.zig");
 const windows = @import("../core/window_switcher.zig");
+const shortcuts = @import("../core/shortcuts.zig");
+const log = @import("utils").log;
 const a = std.heap.page_allocator;
-const Operation = union(enum) { open, custom: usize, browser: browser_actions.Action, window: windows.layout.Action, copy_name, copy_command, information, refresh };
+const Operation = union(enum) { open, custom: usize, browser: browser_actions.Action, window: windows.layout.Action, copy_name, copy_command, favourite, alias, information, refresh };
 const Row = struct { item: qt.QListWidgetItem, label: []const u8, operation: Operation };
 fn actionIcon(menu: qt.QWidget, name: []const u8) qt.QIcon {
     if (action_icons.load(menu, name)) |icon| return icon;
@@ -20,9 +22,13 @@ fn actionIcon(menu: qt.QWidget, name: []const u8) qt.QIcon {
 
 const State = struct {
     panel: qt.QWidget,
+    title: qt.QLabel,
     search: qt.QLineEdit,
     view: qt.QListWidget,
     empty: qt.QLabel,
+    hint: qt.QLabel,
+    /// The search field is asking for an alias instead of filtering actions.
+    naming: bool = false,
     list: *List,
     parent: qt.QWidget,
     entry: @import("list.zig").IndexEntry,
@@ -86,6 +92,10 @@ fn select(state: *State, index: usize) void {
 }
 fn filter(_: qt.QLineEdit, value: [*:0]const u8) callconv(.c) void {
     const state = active orelse return;
+    if (state.naming) {
+        state.empty.hide();
+        return;
+    }
     var first: ?usize = null;
     for (state.rows.items, 0..) |row, i| {
         const visible = matches(row.label, std.mem.span(value));
@@ -134,7 +144,7 @@ fn key(edit: qt.QLineEdit, event: qt.QKeyEvent) callconv(.c) void {
     const keys = qt.qnamespace_enums.Key;
     switch (event.key()) {
         keys.Key_Escape => close(),
-        keys.Key_Return, keys.Key_Enter => activate(),
+        keys.Key_Return, keys.Key_Enter => if (active != null and active.?.naming) saveAlias() else activate(),
         keys.Key_Up => navigate(-1),
         keys.Key_Down => navigate(1),
         keys.Key_PageUp => navigate(-8),
@@ -163,7 +173,8 @@ pub fn show(list: *List, parent: qt.QWidget) void {
     const layout = qt.QVBoxLayout.new(panel);
     layout.setContentsMargins(12, 12, 12, 12);
     layout.setSpacing(6);
-    layout.addWidget(makeLabel(panel, "Actions", "actionMenuTitle"));
+    const title = makeLabel(panel, "Actions", "actionMenuTitle");
+    layout.addWidget(title);
     const context = makeLabel(panel, list.selectedName(), "actionMenuContext");
     context.setMaximumHeight(48);
     context.setToolTip(list.selectedName());
@@ -188,12 +199,13 @@ pub fn show(list: *List, parent: qt.QWidget) void {
     view.setHorizontalScrollBarPolicy(qt.qnamespace_enums.ScrollBarPolicy.ScrollBarAlwaysOff);
     view.setTextElideMode(qt.qnamespace_enums.TextElideMode.ElideRight);
     layout.addWidget2(view, 1);
-    layout.addWidget(makeLabel(panel, "↑ ↓  Navigate · Enter  Run · Esc  Back", "actionMenuHint"));
+    const hint = makeLabel(panel, "↑ ↓  Navigate · Enter  Run · Esc  Back", "actionMenuHint");
+    layout.addWidget(hint);
     const state = a.create(State) catch {
         panel.deleteLater();
         return;
     };
-    state.* = .{ .panel = panel, .search = search, .view = view, .empty = empty, .list = list, .parent = parent, .entry = entry, .revision = list.revision };
+    state.* = .{ .panel = panel, .title = title, .search = search, .view = view, .empty = empty, .hint = hint, .list = list, .parent = parent, .entry = entry, .revision = list.revision };
     var adopted = false;
     defer if (!adopted) state.destroy();
     state.browser = if (entry == .item) browser_actions.detect(list.allocator, list.selectedCommand() orelse "") catch null else null;
@@ -211,6 +223,15 @@ pub fn show(list: *List, parent: qt.QWidget) void {
     state.add(if (entry == .window) "Copy Window Title" else "Copy Name", "edit-copy", .copy_name) catch return;
     if (list.selectedCommand()) |command| {
         if (command.len > 0) state.add("Copy Launch Command", "edit-copy-command", .copy_command) catch return;
+    }
+    if (list.targetOf(entry)) |target| {
+        const store = list.shortcuts.?;
+        if (store.isFavourite(target)) {
+            state.add("Remove from Favourites", "non-starred", .favourite) catch return;
+        } else {
+            state.add("Add to Favourites", "starred", .favourite) catch return;
+        }
+        state.add(if (store.aliasFor(target) != null) "Change Alias" else "Add Alias", "tag", .alias) catch return;
     }
     if (entry == .item) state.add("Application Info", "dialog-information", .information) catch return;
     if (entry == .window or entry == .window_message) state.add("Refresh Windows", "view-refresh", .refresh) catch return;
@@ -232,6 +253,7 @@ fn execute(index: usize) void {
         return;
     }
     if (index >= current.rows.items.len or current.rows.items[index].item.isHidden()) return;
+    if (current.rows.items[index].operation == .alias) return askAlias(current);
     const state = detach() orelse return;
     defer state.destroy();
     const list = state.list;
@@ -253,6 +275,15 @@ fn execute(index: usize) void {
         .copy_command => if (list.selectedCommand()) |command| {
             qt.QApplication.clipboard().setText(command);
         },
+        .favourite => {
+            const store = list.shortcuts orelse return;
+            const target = ownedTarget(list, state.entry) orelse return;
+            defer a.free(target.value);
+            _ = store.toggleFavourite(target) catch return;
+            store.save() catch |err| log.info("can't save favourites: {}", .{err});
+            list.refresh();
+        },
+        .alias => unreachable,
         .information => {
             info.setup(list, state.parent);
             info.showInfoPanel();
@@ -320,6 +351,46 @@ test "action pane scrolls, filters, executes and rejects stale selections" {
     show(&list, host);
     try std.testing.expect(!isOpen());
 }
+/// A copy of the row's target: changing the shortcuts frees the text the list borrows.
+fn ownedTarget(list: *List, entry: @import("list.zig").IndexEntry) ?shortcuts.Target {
+    const target = list.targetOf(entry) orelse return null;
+    return .{ .kind = target.kind, .value = a.dupe(u8, target.value) catch return null };
+}
+
+/// Turns the panel into a field for the row's alias; Enter saves it, Esc goes back.
+fn askAlias(state: *State) void {
+    const store = state.list.shortcuts orelse return close();
+    const target = state.list.targetOf(state.entry) orelse return close();
+    state.naming = true;
+    for (state.rows.items) |row| row.item.setHidden(true);
+    state.view.hide();
+    state.title.setText("Alias");
+    state.hint.setText("Enter  Save · Esc  Back · Empty  Remove");
+    state.search.setPlaceholderText("Type a short keyword…");
+    state.search.setText(store.aliasFor(target) orelse "");
+    state.search.selectAll();
+    state.search.setFocus();
+}
+
+fn saveAlias() void {
+    const state = active orelse return;
+    if (!selectionMatches()) return close();
+    const list = state.list;
+    const store = list.shortcuts orelse return close();
+    const target = ownedTarget(list, state.entry) orelse return close();
+    defer a.free(target.value);
+    const text = state.search.text(a);
+    defer a.free(text);
+    store.setAlias(target, text) catch {
+        state.empty.setText("An alias is one word, without spaces");
+        state.empty.show();
+        return;
+    };
+    store.save() catch |err| log.info("can't save aliases: {}", .{err});
+    close();
+    list.refresh();
+}
+
 fn manageWindow(list: *List, index: usize, action: windows.layout.Action) !void {
     var areas: std.ArrayList(windows.layout.Rect) = .empty;
     defer areas.deinit(list.allocator);
