@@ -384,6 +384,11 @@ fn targetScreen(allocator: std.mem.Allocator, monitor: ?i32) qt.QScreen {
     return screens[clampMonitorIndex(idx, screens.len)];
 }
 
+pub fn hideForPaste() void {
+    g_window.widget.hide();
+    if (g_backdrop) |bd| bd.hide();
+}
+
 fn closeBackdrop() void {
     if (g_backdrop) |bd| {
         bd.delete();

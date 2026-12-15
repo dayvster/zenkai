@@ -294,14 +294,23 @@ bind = SUPER, Space, exec, zenkai --toggle
 #### Clipboard history
 
 While the service runs, it keeps a history of the text you copy. Type `clip:` to search it,
-or bind `zenkai --toggle --clipboard-history` to open it directly. Enter copies an entry back;
-Ctrl+K pins it to the top, deletes it, or clears everything that isn't pinned.
+or bind `zenkai --toggle --clipboard-history` to open it directly. Enter pastes an entry
+straight into the window you came from; Ctrl+K copies it without pasting, pins it to the top,
+deletes it, or clears everything that isn't pinned.
 
 - On Wayland it needs `wl-paste` from wl-clipboard and a compositor with the data-control
   protocol (Hyprland, Sway, KDE Plasma; not GNOME). On X11 nothing extra is needed.
 - Copies that password managers mark as secret (KeePassXC, KDE Wallet and others) are never
   recorded. The rest is saved to `~/.local/state/zenkai/clipboard-history.json`, readable
   only by you: the last 200 copies plus anything pinned, each up to 100 KB of text.
+- Pasting presses Ctrl+V in that window, which needs a tool that can press keys there.
+  zenkai looks at what's running and what's installed, not at the distribution:
+  - Hyprland, Sway, niri and other wlroots compositors need `wtype`.
+  - GNOME and KDE Plasma on Wayland need `ydotool`, with `ydotoold` running.
+  - X11 needs `xdotool`, or `ydotool`.
+
+  Without one, Enter copies the entry back as before. Terminals that paste with
+  Ctrl+Shift+V get a plain Ctrl+V.
 - To turn it off, disable the `clipboard` plugin in the settings window or add it to
   `disabled_plugins` in `zenkai.conf`.
 
@@ -699,7 +708,16 @@ optional `subtitle`, and `text`; JSON `\n` escapes preserve line breaks.
 -- Copy text through the launcher's native clipboard.
 -- Returns true when a clipboard handler is available.
 api.copy_text("Text to copy")
+
+-- Copy text and paste it into the window that was in front before zenkai opened, closing
+-- the launcher. Returns false, having done nothing, where zenkai can't press keys in other
+-- windows (see Clipboard history), so plugins can copy instead.
+if not api.paste_text("Text to paste") then api.copy_text("Text to paste") end
 ```
+
+On Windows pasting works out of the box. On macOS it needs zenkai to be allowed under
+System Settings > Privacy & Security > Accessibility; the first paste asks, and leaves the
+text copied.
 
 `on_open(id)` runs for both result types. `"NoReturn"` keeps the launcher open
 after the hook, so plugins can copy a value without closing the search.

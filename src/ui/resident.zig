@@ -97,6 +97,7 @@ fn toggle(mode: Mode) void {
 fn show(mode: Mode) void {
     const window = g_window;
     g_mode = mode;
+    @import("paste.zig").cancel();
     window.list.window_search.standalone = mode == .window_switcher;
     window.search_bar.setPlaceholder(switch (mode) {
         .launcher, .clipboard => lang.get().search_placeholder,

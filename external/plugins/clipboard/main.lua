@@ -68,18 +68,23 @@ function on_query(query)
     end
 end
 
+local function copy(entry)
+    api.copy_text(entry.text)
+    api.close()
+end
+
 function on_open(id)
     local entry = shown[id]
     if not entry then return end
-    api.copy_text(entry.text)
-    api.close()
+    if api.paste_text(entry.text) then return end
+    copy(entry)
 end
 
 function on_action(id, action)
     local entry = shown[id]
     if not entry then return end
     if action == COPY then
-        on_open(id)
+        copy(entry)
         return
     elseif action == PIN then
         api.clipboard_edit(entry.pinned and "unpin" or "pin", entry.id)

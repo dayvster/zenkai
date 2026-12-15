@@ -175,6 +175,18 @@ fn apiCopyText(L: *lua.lua_State) callconv(.c) c_int {
     return 1;
 }
 
+fn apiPasteText(L: *lua.lua_State) callconv(.c) c_int {
+    const raw_text = lua.lua_tostring(L, 1) orelse return 0;
+    const paste = g_active_manager.paste_text orelse {
+        lua.lua_pushboolean(L, 0);
+        return 1;
+    };
+    const pasted = paste(std.mem.sliceTo(raw_text, 0));
+    if (pasted) g_active_manager.close_requested = true;
+    lua.lua_pushboolean(L, if (pasted) 1 else 0);
+    return 1;
+}
+
 /// api.clipboard_history() returns the copies, newest first, each as
 /// { id, text, pinned, time }; or nil and a message when the background service isn't
 /// running, which is the only place clipboard history exists.
@@ -715,6 +727,7 @@ fn setupAPI(L: *lua.lua_State) void {
         .{ "log", apiLog, .other },
         .{ "open_url", apiOpenUrl, .desktop },
         .{ "copy_text", apiCopyText, .desktop },
+        .{ "paste_text", apiPasteText, .desktop },
         .{ "open_browser", apiOpenBrowser, .desktop },
         .{ "browser_icon", apiBrowserIcon, .other },
         .{ "close", apiClose, .other },
@@ -904,6 +917,7 @@ pub const PluginManager = struct {
     clipboard_cmd: ?[]const u8,
     url_handler: ?[]const u8,
     copy_text: ?*const fn ([]const u8) void = null,
+    paste_text: ?*const fn ([]const u8) bool = null,
     http_get: ?*const fn ([]const u8) HttpResult = null,
     file_action: ?*const fn (std.mem.Allocator, []const u8, []const u8) anyerror!?[]u8 = null,
     clipboard_history: ?ClipboardHost = null,
@@ -1610,7 +1624,13 @@ test "bundled productivity plugins filter, encode URLs and copy exact text" {
             \\assert(edits[1] == "pin:7" and requeried == "clip: SECOND")
             \\api.close = function() closed = true end
             \\on_open(1)
-            \\assert(copied == "  first line\n second " and closed)
+            \\assert(copied == "  first line\n second " and closed and not pasted)
+            \\copied, closed, paste_works = nil, nil, true
+            \\on_open(1)
+            \\assert(pasted == "  first line\n second " and not copied and not closed)
+            \\pasted = nil
+            \\on_action(1, 1)
+            \\assert(copied == "  first line\n second " and closed and not pasted)
             \\results = {}
             \\on_query("clip: nothing like this")
             \\assert(#results == 1 and results[1].title == "No copies match")
@@ -1848,6 +1868,7 @@ test "bundled productivity plugins filter, encode URLs and copy exact text" {
             \\  end,
             \\  add_action = function() end,
             \\  copy_text = function(text) copied = text end,
+            \\  paste_text = function(text) if paste_works then pasted = text end return paste_works == true end,
             \\  open_url = function(url) opened = url end,
             \\  open_browser = function(url) opened_browser = url end,
             \\  browser_icon = function(scheme) return "browser-" .. scheme end,
@@ -1956,6 +1977,32 @@ test "devtoolbox inputs at their size limits stay within the instruction limit" 
         sandbox.limitInstructions(L, sandbox.instruction_limit);
         try runLuaTest(L, "on_query(" ++ query ++ ")");
     }
+}
+
+test "api.paste_text closes the launcher only when it pastes" {
+    const a = std.testing.allocator;
+    var pm = PluginManager.init(a);
+    defer pm.deinit();
+    setActiveManager(&pm);
+    const Probe = struct {
+        var pasted: bool = false;
+        var can: bool = false;
+        fn paste(text: []const u8) bool {
+            pasted = can and std.mem.eql(u8, text, "from history");
+            return can;
+        }
+    };
+    const L = lua.luaL_newstateOrPanic();
+    defer lua.lua_close(L);
+    lua.luaL_openlibs(L);
+    setupAPI(L);
+    try runLuaTest(L, "assert(api.paste_text('from history') == false)");
+    pm.paste_text = Probe.paste;
+    try runLuaTest(L, "assert(api.paste_text('from history') == false)");
+    try std.testing.expect(!pm.close_requested);
+    Probe.can = true;
+    try runLuaTest(L, "assert(api.paste_text('from history') == true)");
+    try std.testing.expect(Probe.pasted and pm.close_requested);
 }
 
 test "NoReturn selection invokes its Lua hook and native clipboard callback" {

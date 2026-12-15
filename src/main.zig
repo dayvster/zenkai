@@ -271,6 +271,8 @@ test {
     }
     std.testing.refAllDecls(@import("ui/list.zig"));
     std.testing.refAllDecls(@import("core/system_commands.zig"));
+    std.testing.refAllDecls(@import("core/paste.zig"));
+    std.testing.refAllDecls(@import("ui/paste.zig"));
     std.testing.refAllDecls(@import("ui/window.zig"));
     std.testing.refAllDecls(@import("plugin_cli.zig"));
     std.testing.refAllDecls(@import("ui/action_menu.zig"));
@@ -292,6 +294,7 @@ pub fn main(init: std.process.Init) !void {
     }
     const startup = try serviceStartup(init);
     if (startup == .done) return;
+    @import("core/paste.zig").rememberTarget();
 
     var debug_freq = false;
     if (comptime builtin.os.tag == .linux) {
@@ -382,6 +385,7 @@ pub fn main(init: std.process.Init) !void {
     if (pm) |*p| {
         plugins.setActiveManager(p);
         p.copy_text = ui.copyText;
+        p.paste_text = @import("ui/paste.zig").pasteText;
         p.http_get = ui.http.get;
         p.file_action = @import("ui/file_actions.zig").perform;
         p.disabled_plugins = ctx.visual.disabled_plugins;
