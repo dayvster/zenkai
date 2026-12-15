@@ -411,7 +411,9 @@ fn pushJson(L: *lua.lua_State, value: std.json.Value) void {
         .bool => |v| lua.lua_pushboolean(L, if (v) 1 else 0),
         .integer => |v| lua.lua_pushinteger(L, v),
         .float => |v| lua.lua_pushnumber(L, v),
-        .string, .number_string => |v| { _ = lua.lua_pushlstring(L, v.ptr, v.len); },
+        .string, .number_string => |v| {
+            _ = lua.lua_pushlstring(L, v.ptr, v.len);
+        },
         .array => |array| {
             lua.lua_newtable(L);
             for (array.items, 0..) |item, i| {
@@ -520,7 +522,17 @@ fn apiRun(L: *lua.lua_State) callconv(.c) c_int {
     const out = allocator.alloc(u8, 64 * 1024) catch return 0;
     defer allocator.free(out);
 
-    const result = utils.runToolTimed(bin, args_list.items, out, 2000, allocator) catch |err| {
+    const timeout_ms = sandbox.runTimeLeft(L, 2000);
+    if (timeout_ms == 0) {
+        utils.log.info("plugin run skipped, out of time for this call: '{s}'", .{bin});
+        lua.lua_pushnil(L);
+        return 1;
+    }
+    const io = std.Io.Threaded.io(std.Io.Threaded.global_single_threaded);
+    const started = std.Io.Clock.awake.now(io);
+    const run_result = utils.runToolTimed(bin, args_list.items, out, timeout_ms, allocator);
+    sandbox.spendRunTime(L, @intCast(@max(0, started.untilNow(io, .awake).toMilliseconds())));
+    const result = run_result catch |err| {
         if (err == error.RunTimeout) {
             utils.log.info("plugin run timed out: '{s}'", .{bin});
         } else {
@@ -607,7 +619,6 @@ fn loadPluginConfig(self: *PluginManager, L: *lua.lua_State, plugins_base_dir: [
     _ = tryLoadPluginConfig(self, L, plugin_config_path, plugin_name);
 }
 
-
 // View calls are queued and applied after the hook returns.
 
 pub const ViewOp = union(enum) {
@@ -688,60 +699,39 @@ pub fn freeViewOp(allocator: std.mem.Allocator, op: ViewOp) void {
 fn setupAPI(L: *lua.lua_State) void {
     lua.lua_newtable(L);
     pushLuaStrField(L, "platform", @tagName(builtin.os.tag));
-    lua.lua_pushcfunction(L, apiReadText);
-    lua.lua_setfield(L, -2, "read_text");
-    lua.lua_pushcfunction(L, apiReadJson);
-    lua.lua_setfield(L, -2, "read_json");
-    lua.lua_pushcfunction(L, apiFileAction);
-    lua.lua_setfield(L, -2, "file_action");
-    lua.lua_pushcfunction(L, apiSetPreview);
-    lua.lua_setfield(L, -2, "set_preview");
-    lua.lua_pushcfunction(L, apiHttpGet);
-    lua.lua_setfield(L, -2, "http_get");
-    lua.lua_pushcfunction(L, apiAddResult);
-    lua.lua_setfield(L, -2, "add_result");
-    lua.lua_pushcfunction(L, apiAddAction);
-    lua.lua_setfield(L, -2, "add_action");
-    lua.lua_pushcfunction(L, apiSetQuery);
-    lua.lua_setfield(L, -2, "set_query");
-    lua.lua_pushcfunction(L, apiPathInfo);
-    lua.lua_setfield(L, -2, "path_info");
-    lua.lua_pushcfunction(L, apiReadDir);
-    lua.lua_setfield(L, -2, "read_dir");
-    lua.lua_pushcfunction(L, apiOpenPath);
-    lua.lua_setfield(L, -2, "open_path");
-    lua.lua_pushcfunction(L, apiLog);
-    lua.lua_setfield(L, -2, "log");
-    lua.lua_pushcfunction(L, apiOpenUrl);
-    lua.lua_setfield(L, -2, "open_url");
-    lua.lua_pushcfunction(L, apiCopyText);
-    lua.lua_setfield(L, -2, "copy_text");
-    lua.lua_pushcfunction(L, apiOpenBrowser);
-    lua.lua_setfield(L, -2, "open_browser");
-    lua.lua_pushcfunction(L, apiBrowserIcon);
-    lua.lua_setfield(L, -2, "browser_icon");
-    lua.lua_pushcfunction(L, apiClose);
-    lua.lua_setfield(L, -2, "close");
-    lua.lua_pushcfunction(L, apiNow);
-    lua.lua_setfield(L, -2, "now");
-    lua.lua_pushcfunction(L, apiOpenSettings);
-    lua.lua_setfield(L, -2, "open_settings");
-    lua.lua_pushcfunction(L, apiExec);
-    lua.lua_setfield(L, -2, "exec");
-    lua.lua_pushcfunction(L, apiRun);
-    lua.lua_setfield(L, -2, "run");
-    lua.lua_pushcfunction(L, apiClipboardHistory);
-    lua.lua_setfield(L, -2, "clipboard_history");
-    lua.lua_pushcfunction(L, apiClipboardEdit);
-    lua.lua_setfield(L, -2, "clipboard_edit");
-    lua.lua_pushcfunction(L, apiPushView);
-    lua.lua_setfield(L, -2, "push_view");
-    lua.lua_pushcfunction(L, apiReplaceView);
-    lua.lua_setfield(L, -2, "replace_view");
-    lua.lua_pushcfunction(L, apiPopView);
-    lua.lua_setfield(L, -2, "pop_view");
-    lua.lua_pushcfunction(L, apiToast);
-    lua.lua_setfield(L, -2, "toast");
+    // Each call counts against a per-hook-call limit for its kind; see sandbox.api_call_limits.
+    inline for (.{
+        .{ "read_text", apiReadText, .filesystem },
+        .{ "read_json", apiReadJson, .filesystem },
+        .{ "file_action", apiFileAction, .desktop },
+        .{ "set_preview", apiSetPreview, .other },
+        .{ "http_get", apiHttpGet, .network },
+        .{ "add_result", apiAddResult, .other },
+        .{ "add_action", apiAddAction, .other },
+        .{ "set_query", apiSetQuery, .other },
+        .{ "path_info", apiPathInfo, .filesystem },
+        .{ "read_dir", apiReadDir, .filesystem },
+        .{ "open_path", apiOpenPath, .desktop },
+        .{ "log", apiLog, .other },
+        .{ "open_url", apiOpenUrl, .desktop },
+        .{ "copy_text", apiCopyText, .desktop },
+        .{ "open_browser", apiOpenBrowser, .desktop },
+        .{ "browser_icon", apiBrowserIcon, .other },
+        .{ "close", apiClose, .other },
+        .{ "now", apiNow, .other },
+        .{ "open_settings", apiOpenSettings, .desktop },
+        .{ "exec", apiExec, .process },
+        .{ "run", apiRun, .process },
+        .{ "clipboard_history", apiClipboardHistory, .other },
+        .{ "clipboard_edit", apiClipboardEdit, .desktop },
+        .{ "push_view", apiPushView, .other },
+        .{ "replace_view", apiReplaceView, .other },
+        .{ "pop_view", apiPopView, .other },
+        .{ "toast", apiToast, .other },
+    }) |entry| {
+        lua.lua_pushcfunction(L, sandbox.limited(entry[2], entry[1]));
+        lua.lua_setfield(L, -2, entry[0]);
+    }
     lua.lua_setglobal(L, "api");
 }
 
@@ -1146,6 +1136,7 @@ pub const PluginManager = struct {
         setupAPI(lua_state);
         loadPluginConfig(self, lua_state, plugins_base_dir, dir_name, plugin_name);
 
+        sandbox.limitInstructions(lua_state, sandbox.load_instruction_limit);
         const lua_ok = lua.luaL_loadbufferx(lua_state, lua_content.ptr, lua_content.len, "plugin", null) == lua.LUA_OK and
             lua.lua_pcall(lua_state, 0, 0, 0) == lua.LUA_OK;
 
@@ -1927,8 +1918,7 @@ test "emoji plugin queries stay within the instruction limit" {
     // Broad queries are the expensive ones: they match most of the ~1,900 emoji.
     inline for (.{ ":", ":e", ":a", ":s", ":fa", ":face", ":man", ":ing", ":heart", "emoji: red heart", ":zzzzq" }) |query| {
         try runLuaTest(L, "results = {}");
-        sandbox.limitInstructions(L);
-        defer sandbox.clearInstructionLimit(L);
+        sandbox.limitInstructions(L, sandbox.instruction_limit);
         try runLuaTest(L, "on_query(\"" ++ query ++ "\")");
     }
 }
@@ -1963,8 +1953,7 @@ test "devtoolbox inputs at their size limits stay within the instruction limit" 
         "\"dev: json \" .. (\"[\"):rep(240) .. (\"]\"):rep(240)",
     }) |query| {
         try runLuaTest(L, "results = {}");
-        sandbox.limitInstructions(L);
-        defer sandbox.clearInstructionLimit(L);
+        sandbox.limitInstructions(L, sandbox.instruction_limit);
         try runLuaTest(L, "on_query(" ++ query ++ ")");
     }
 }
@@ -2232,4 +2221,229 @@ test "plugin views are copied, queued and call back into Lua" {
         \\assert(log[4] == "refresh")
         \\assert(log[5] == "submit Note b true")
     );
+}
+
+fn newSandboxedState() *lua.lua_State {
+    const L = lua.luaL_newstateOrPanic();
+    lua.luaL_openlibs(L);
+    setupSandbox(L);
+    setupAPI(L);
+    return L;
+}
+
+/// Runs global `f` the way a hook call runs and returns the error message.
+fn callLimited(L: *lua.lua_State) ![]const u8 {
+    _ = lua.lua_getglobal(L, "f");
+    sandbox.limitInstructions(L, sandbox.instruction_limit);
+    if (lua.lua_pcall(L, 0, 0, 0) == lua.LUA_OK) return error.TestUnexpectedResult;
+    const message = lua.lua_tostring(L, -1) orelse return error.TestUnexpectedResult;
+    lua.lua_pop(L, 1);
+    return std.mem.span(message);
+}
+
+test "the instruction limit cannot be caught by pcall, xpcall, coroutines or print" {
+    const cases = [_][:0]const u8{
+        "function f() while true do end end",
+        "function f() while true do pcall(function() while true do end end) end end",
+        "function f() while true do pcall(error) end end",
+        "function f() while true do xpcall(function() while true do end end, function(e) return e end) end end",
+        "function f() xpcall(function() while true do end end, function() while true do end end) end",
+        "function f() while true do coroutine.resume(coroutine.create(function() while true do end end)) end end",
+        "function f() while true do pcall(coroutine.wrap(function() while true do end end)) end end",
+        // Created at load time, before any hook call armed a limit.
+        "co = coroutine.create(function() while true do coroutine.yield() end end)\n" ++
+            "function f() while true do coroutine.resume(co) end end",
+        "early = coroutine.wrap(function() while true do end end)\n" ++
+            "function f() while true do pcall(early) end end",
+        // Each coroutine runs just under a check interval: without charging
+        // resumes, 30^6 of them would run uncounted.
+        \\local function spin(depth)
+        \\  for _ = 1, 30 do
+        \\    if depth < 6 then pcall(coroutine.resume, coroutine.create(spin), depth + 1) end
+        \\    for _ = 1, 20 do end
+        \\  end
+        \\end
+        \\function f() while true do pcall(spin, 0) end end
+        ,
+        "function f() local t = setmetatable({}, {__tostring = function() while true do end end}) while true do print(t) end end",
+        "function f() local t <close> = setmetatable({}, {__close = function() while true do end end}) while true do end end",
+        // Lua leaves hooks off in a coroutine the limit stopped.
+        "co = coroutine.create(function() local t <close> = setmetatable({}, {__close = function() while true do end end}) while true do end end)\n" ++
+            "function f() coroutine.resume(co) coroutine.close(co) while true do coroutine.close(co) end end",
+    };
+    for (cases) |source| {
+        const L = newSandboxedState();
+        defer lua.lua_close(L);
+        try runLuaTest(L, source);
+        const message = try callLimited(L);
+        if (std.mem.indexOf(u8, message, "instruction limit") == null) {
+            std.debug.print("{s}\n{s}\n", .{ source, message });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expect(sandbox.instructionsExhausted(L));
+
+        // The next hook call starts with a fresh budget, in every thread.
+        sandbox.limitInstructions(L, sandbox.instruction_limit);
+        try runLuaTest(L,
+            \\function f()
+            \\  local total = 0
+            \\  for i = 1, 1000 do total = total + i end
+            \\  local co = coroutine.wrap(function() for i = 1, 100 do coroutine.yield(i) end end)
+            \\  for _ = 1, 100 do total = total + co() end
+            \\  result = total
+            \\end
+        );
+        _ = lua.lua_getglobal(L, "f");
+        sandbox.limitInstructions(L, sandbox.instruction_limit);
+        try std.testing.expectEqual(lua.LUA_OK, lua.lua_pcall(L, 0, 0, 0));
+        try std.testing.expect(!sandbox.instructionsExhausted(L));
+    }
+}
+
+test "plugins cannot set __gc, which Lua runs with hooks off" {
+    const L = newSandboxedState();
+    defer lua.lua_close(L);
+    try runLuaTest(L,
+        \\local ok, message = pcall(setmetatable, {}, {__gc = function() while true do end end})
+        \\assert(not ok and message:find("__gc"), message)
+        \\ok = pcall(setmetatable, {}, {__gc = true})
+        \\assert(not ok)
+        \\local t = setmetatable({}, {__index = {x = 1}})
+        \\assert(t.x == 1 and getmetatable(t).__index.x == 1)
+        \\collectgarbage()
+    );
+}
+
+test "a coroutine the limit stopped cannot be closed in a later hook call" {
+    const L = newSandboxedState();
+    defer lua.lua_close(L);
+    try runLuaTest(L,
+        \\co = coroutine.create(function()
+        \\  local t <close> = setmetatable({}, {__close = function() while true do end end})
+        \\  while true do end
+        \\end)
+        \\function f() pcall(coroutine.resume, co) end
+    );
+    // f itself may return before its own next check; the coroutine is what tripped.
+    _ = callLimited(L) catch {};
+    try std.testing.expect(sandbox.instructionsExhausted(L));
+    sandbox.limitInstructions(L, sandbox.instruction_limit);
+    try runLuaTest(L, "function f() local ok, message = coroutine.close(co) closed = not ok and message end");
+    _ = lua.lua_getglobal(L, "f");
+    sandbox.limitInstructions(L, sandbox.instruction_limit);
+    try std.testing.expectEqual(lua.LUA_OK, lua.lua_pcall(L, 0, 0, 0));
+    _ = lua.lua_getglobal(L, "closed");
+    try std.testing.expectEqualStrings("plugin exceeded instruction limit", std.mem.span(lua.lua_tostring(L, -1).?));
+}
+
+test "coroutine.wrap, coroutine.close and xpcall keep their behaviour in the sandbox" {
+    const L = newSandboxedState();
+    defer lua.lua_close(L);
+    try runLuaTest(L,
+        \\local gen = coroutine.wrap(function(a, b)
+        \\  local c = coroutine.yield(a + b)
+        \\  return c * 2, "done"
+        \\end)
+        \\assert(gen(1, 2) == 3)
+        \\local x, y = gen(5)
+        \\assert(x == 10 and y == "done")
+        \\local ok, message = pcall(gen)
+        \\assert(not ok and message:find("dead"), message)
+        \\local failing = coroutine.wrap(function() error({code = 7}) end)
+        \\local ok2, err = pcall(failing)
+        \\assert(not ok2 and err.code == 7)
+        \\local co = coroutine.create(function(v) return v + 1 end)
+        \\local ok3, v = coroutine.resume(co, 1)
+        \\assert(ok3 and v == 2)
+        \\assert(coroutine.close(co) == true)
+        \\local closed = false
+        \\local paused = coroutine.create(function()
+        \\  local t <close> = setmetatable({}, {__close = function() closed = true end})
+        \\  coroutine.yield()
+        \\end)
+        \\coroutine.resume(paused)
+        \\assert(coroutine.close(paused) and closed)
+        \\local a, b, c = xpcall(function(x) return x, x + 1 end, print, 1)
+        \\assert(a == true and b == 1 and c == 2)
+        \\local ok4, handled = xpcall(function() error("boom", 0) end, function(e) return "handled " .. e end)
+        \\assert(ok4 == false and handled == "handled boom", handled)
+        \\local ok5, failed = xpcall(error, function() error("again", 0) end, "first")
+        \\assert(ok5 == false and failed == "again", failed)
+    );
+}
+
+test "a plugin whose main file never returns is not loaded" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "spin");
+    try tmp.dir.writeFile(io, .{ .sub_path = "spin/manifest.json", .data =
+        \\{"name":"spin","main":"main.lua","version":null,"description":null,"author":null,"disabled":false}
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "spin/main.lua", .data = "while true do pcall(function() while true do end end) end" });
+    const base = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(base);
+    var pm = PluginManager.init(a);
+    defer pm.deinit();
+    pm.initialized = true;
+    setActiveManager(&pm);
+    pm.loadPlugin(base, "spin", false);
+    try std.testing.expectEqual(@as(usize, 0), pm.plugins.items.len);
+}
+
+test "host API calls are capped per hook call, even under pcall" {
+    var pm = PluginManager.init(std.testing.allocator);
+    defer pm.deinit();
+    setActiveManager(&pm);
+    const L = newSandboxedState();
+    defer lua.lua_close(L);
+    try runLuaTest(L,
+        \\function f()
+        \\  for i = 1, 64 do assert(api.path_info("."), i) end
+        \\  local ok, message = pcall(api.path_info, ".")
+        \\  assert(not ok and message:find("64 filesystem"), message)
+        \\  -- Catching the error does not buy more calls.
+        \\  assert(not pcall(api.read_dir, "."))
+        \\  -- Other kinds have their own limits.
+        \\  for _ = 1, 2047 do api.now() end
+        \\  assert(pcall(api.now))
+        \\  assert(not pcall(api.now))
+        \\  calls_done = true
+        \\end
+    );
+    _ = lua.lua_getglobal(L, "f");
+    sandbox.limitInstructions(L, sandbox.instruction_limit);
+    try std.testing.expectEqual(lua.LUA_OK, lua.lua_pcall(L, 0, 0, 0));
+    // The next hook call gets its calls back.
+    try runLuaTest(L, "function f() assert(api.path_info('.')); api.now() end");
+    _ = lua.lua_getglobal(L, "f");
+    sandbox.limitInstructions(L, sandbox.instruction_limit);
+    try std.testing.expectEqual(lua.LUA_OK, lua.lua_pcall(L, 0, 0, 0));
+}
+
+test "api.run calls share one time limit per hook call" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var pm = PluginManager.init(std.testing.allocator);
+    defer pm.deinit();
+    setActiveManager(&pm);
+    const L = newSandboxedState();
+    defer lua.lua_close(L);
+    try runLuaTest(L,
+        \\function f()
+        \\  assert(api.run("sleep", "1.2") == "")
+        \\  -- 0.8 s are left, so this one is stopped early.
+        \\  assert(api.run("sleep", "5") == nil)
+        \\  assert(api.run("echo", "hi") == nil)
+        \\end
+    );
+    _ = lua.lua_getglobal(L, "f");
+    sandbox.limitInstructions(L, sandbox.instruction_limit);
+    const io = std.Io.Threaded.io(std.Io.Threaded.global_single_threaded);
+    const started = std.Io.Clock.awake.now(io);
+    try std.testing.expectEqual(lua.LUA_OK, lua.lua_pcall(L, 0, 0, 0));
+    const elapsed = started.untilNow(io, .awake).toMilliseconds();
+    try std.testing.expect(elapsed >= 1900 and elapsed < 3000);
+    sandbox.limitInstructions(L, sandbox.instruction_limit);
+    try runLuaTest(L, "assert(api.run('echo', 'hi') == 'hi\\n')");
 }

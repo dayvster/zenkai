@@ -523,6 +523,18 @@ end
 
 See `external/plugins/calculator/` for a full working example.
 
+#### Limits
+
+Each hook call, and loading `main.lua`, runs under limits so one plugin can't freeze the launcher:
+
+- 50,000 Lua instructions per hook call (2,000,000 while `main.lua` loads). `pcall`, `xpcall`
+  and coroutines can't catch their way past it: once the limit is hit, the hook call ends.
+- Host API calls per hook call: 8 `api.exec`/`api.run`, 8 `api.http_get`, 64 file calls
+  (`read_text`, `read_json`, `read_dir`, `path_info`), 8 calls that open things or change the
+  clipboard or files, and 2,048 of everything else. A call past a limit raises an error.
+- All `api.run` calls in one hook call share 2 seconds; once that is spent, `api.run` returns nil.
+- `setmetatable` refuses a `__gc` field, because Lua runs finalizers outside the limit.
+
 ### Plugin views
 
 A plugin can open a view on top of the launcher instead of only adding results. Call

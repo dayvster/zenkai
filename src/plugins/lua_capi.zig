@@ -41,6 +41,9 @@ pub const LUA_TFUNCTION = 6;
 
 pub const LUA_MULTRET = -1;
 
+/// Lua 5.5's value: -(INT_MAX / 2 + 1000).
+pub const LUA_REGISTRYINDEX: c_int = -(@divTrunc(std.math.maxInt(c_int), 2) + 1000);
+
 pub const LUA_HOOKCALL = 0;
 pub const LUA_HOOKRET = 1;
 pub const LUA_HOOKLINE = 2;
@@ -83,6 +86,11 @@ pub extern "c" fn lua_pushvalue(L: *lua_State, idx: c_int) void;
 pub extern "c" fn lua_copy(L: *lua_State, fromidx: c_int, toidx: c_int) void;
 pub extern "c" fn lua_len(L: *lua_State, idx: c_int) void;
 pub extern "c" fn lua_sethook(L: *lua_State, func: lua_Hook, mask: c_int, count: c_int) void;
+pub extern "c" fn lua_pushthread(L: *lua_State) c_int;
+pub extern "c" fn lua_rawset(L: *lua_State, idx: c_int) void;
+pub extern "c" fn lua_gethookcount(L: *lua_State) c_int;
+pub extern "c" fn lua_newuserdatauv(L: *lua_State, size: usize, nuvalue: c_int) ?*anyopaque;
+pub extern "c" fn lua_touserdata(L: *lua_State, idx: c_int) ?*anyopaque;
 pub extern "c" fn lua_gettop(L: *lua_State) c_int;
 pub extern "c" fn lua_rotate(L: *lua_State, idx: c_int, n: c_int) void;
 pub extern "c" fn luaL_error(L: *lua_State, fmt: [*:0]const u8, ...) c_int;
@@ -126,6 +134,12 @@ pub fn lua_pushcfunction(L: *lua_State, func: lua_CFunction) void {
 
 pub fn lua_isfunction(L: *lua_State, idx: c_int) bool {
     return lua_type(L, idx) == LUA_TFUNCTION;
+}
+
+/// The LUA_EXTRASPACE bytes (one pointer by default) Lua keeps before every thread.
+/// New threads get a copy of the main thread's.
+pub fn lua_getextraspace(L: *lua_State) *?*anyopaque {
+    return @ptrFromInt(@intFromPtr(L) - @sizeOf(*anyopaque));
 }
 
 pub fn lua_insert(L: *lua_State, idx: c_int) void {
