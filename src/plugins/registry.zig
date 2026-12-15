@@ -216,11 +216,14 @@ pub fn install(fetcher: *Fetcher, index_location: []const u8, entry: Entry, plug
         if (!std.mem.eql(u8, parsed.value.name, entry.name)) return error.ManifestMismatch;
     }
 
-    // Stage beside the target, then swap.
+    // Stage in the work folder next to the target, then swap.
     const root = std.Io.Dir.cwd();
-    try root.createDirPath(io, plugins_dir);
+    recover(a, io, plugins_dir);
+    const work = try std.fs.path.join(scratch, &.{ plugins_dir, work_dir });
+    try root.createDirPath(io, work);
     const target = try std.fs.path.join(scratch, &.{ plugins_dir, entry.name });
-    const staging = try std.mem.concat(scratch, u8, &.{ target, ".installing" });
+    const staging = try std.fs.path.join(scratch, &.{ work, try std.mem.concat(scratch, u8, &.{ entry.name, ".new" }) });
+    const backup = try std.fs.path.join(scratch, &.{ work, try std.mem.concat(scratch, u8, &.{ entry.name, ".old" }) });
     root.deleteTree(io, staging) catch {};
     try root.createDirPath(io, staging);
     errdefer root.deleteTree(io, staging) catch {};
@@ -232,13 +235,70 @@ pub fn install(fetcher: *Fetcher, index_location: []const u8, entry: Entry, plug
     const marker = try std.json.Stringify.valueAlloc(scratch, Marker{ .name = entry.name, .version = entry.version, .index = index_location }, .{ .whitespace = .indent_2 });
     try root.writeFile(io, .{ .sub_path = try std.fs.path.join(scratch, &.{ staging, marker_file }), .data = marker });
 
-    var replaced = false;
-    if (root.access(io, target, .{})) |_| {
-        replaced = true;
-        try root.deleteTree(io, target);
-    } else |_| {}
-    try root.rename(staging, root, target, io);
+    const replaced = try swap(io, staging, target, backup);
+    root.deleteDir(io, work) catch {};
     return .{ .name = entry.name, .version = entry.version, .files = entry.files.len, .replaced = replaced };
+}
+
+/// Staging and backup copies live here so the plugin loader never picks them up.
+pub const work_dir = ".install";
+
+/// Moves `staging` to `target`. An existing target is moved to `backup` first and only deleted
+/// once the new copy is in place; if that fails it goes back. Returns whether a copy was replaced.
+fn swap(io: std.Io, staging: []const u8, target: []const u8, backup: []const u8) !bool {
+    const root = std.Io.Dir.cwd();
+    const replacing = if (root.access(io, target, .{})) |_| true else |_| false;
+    if (replacing) {
+        root.deleteTree(io, backup) catch {};
+        try root.rename(target, root, backup, io);
+    }
+    root.rename(staging, root, target, io) catch |err| {
+        // If this fails too, recover() puts it back on the next run.
+        if (replacing) root.rename(backup, root, target, io) catch {};
+        return err;
+    };
+    if (replacing) root.deleteTree(io, backup) catch {};
+    return replacing;
+}
+
+/// Cleans up after an install that was cut off: a backup whose plugin is missing is put back,
+/// anything else in the work folder is deleted.
+pub fn recover(allocator: std.mem.Allocator, io: std.Io, plugins_dir: []const u8) void {
+    const root = std.Io.Dir.cwd();
+    const work = std.fs.path.join(allocator, &.{ plugins_dir, work_dir }) catch return;
+    defer allocator.free(work);
+    var dir = root.openDir(io, work, .{ .iterate = true }) catch return;
+    var leftovers: std.ArrayList([]u8) = .empty;
+    defer {
+        for (leftovers.items) |name| allocator.free(name);
+        leftovers.deinit(allocator);
+    }
+    var it = dir.iterate();
+    while (it.next(io) catch null) |item| {
+        const name = allocator.dupe(u8, item.name) catch break;
+        leftovers.append(allocator, name) catch {
+            allocator.free(name);
+            break;
+        };
+    }
+    dir.close(io);
+
+    for (leftovers.items) |name| {
+        const path = std.fs.path.join(allocator, &.{ work, name }) catch continue;
+        defer allocator.free(path);
+        if (std.mem.endsWith(u8, name, ".old")) {
+            const plugin = name[0 .. name.len - ".old".len];
+            if (validName(plugin)) {
+                const target = std.fs.path.join(allocator, &.{ plugins_dir, plugin }) catch continue;
+                defer allocator.free(target);
+                if (root.access(io, target, .{})) |_| {} else |_| {
+                    if (root.rename(path, root, target, io)) |_| continue else |_| {}
+                }
+            }
+        }
+        root.deleteTree(io, path) catch {};
+    }
+    root.deleteDir(io, work) catch {};
 }
 
 /// Null for plugins --install didn't make.
@@ -376,6 +436,7 @@ test "install checks hashes and the manifest, and replaces earlier copies" {
     try std.testing.expect(!first.replaced);
     const again = try install(&fetcher, index_path, find(index.value, "demo").?, plugins_dir);
     try std.testing.expect(again.replaced);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "installed/.install", .{}));
     const installed = try tmp.dir.readFileAlloc(io, "installed/demo/main.lua", a, .limited(1024));
     defer a.free(installed);
     try std.testing.expectEqualStrings(main_lua, installed);
@@ -393,4 +454,63 @@ test "install checks hashes and the manifest, and replaces earlier copies" {
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "installed/demo", .{}));
 
     try std.testing.expectError(error.InsecureUrl, fetcher.get("http://example.com/index.json", 10));
+}
+
+test "a failed swap keeps the installed copy" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "plugins/demo");
+    try tmp.dir.createDirPath(io, "plugins/.install");
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/demo/main.lua", .data = "old" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const target = try std.fs.path.join(a, &.{ root, "plugins", "demo" });
+    defer a.free(target);
+    const staging = try std.fs.path.join(a, &.{ root, "plugins", ".install", "demo.new" });
+    defer a.free(staging);
+    const backup = try std.fs.path.join(a, &.{ root, "plugins", ".install", "demo.old" });
+    defer a.free(backup);
+
+    // No staged copy, so moving it into place fails after the old one was moved aside.
+    try std.testing.expectError(error.FileNotFound, swap(io, staging, target, backup));
+    const kept = try tmp.dir.readFileAlloc(io, "plugins/demo/main.lua", a, .limited(64));
+    defer a.free(kept);
+    try std.testing.expectEqualStrings("old", kept);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "plugins/.install/demo.old", .{}));
+
+    try tmp.dir.createDirPath(io, "plugins/.install/demo.new");
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/.install/demo.new/main.lua", .data = "new" });
+    try std.testing.expect(try swap(io, staging, target, backup));
+    const swapped = try tmp.dir.readFileAlloc(io, "plugins/demo/main.lua", a, .limited(64));
+    defer a.free(swapped);
+    try std.testing.expectEqualStrings("new", swapped);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "plugins/.install/demo.old", .{}));
+}
+
+test "an install cut off mid-swap is put back on the next run" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // demo was moved aside and its replacement never arrived; other was already replaced.
+    try tmp.dir.createDirPath(io, "plugins/.install/demo.old");
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/.install/demo.old/main.lua", .data = "demo" });
+    try tmp.dir.createDirPath(io, "plugins/.install/demo.new");
+    try tmp.dir.createDirPath(io, "plugins/.install/other.old");
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/.install/other.old/main.lua", .data = "stale" });
+    try tmp.dir.createDirPath(io, "plugins/other");
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins/other/main.lua", .data = "current" });
+    const plugins_dir = try tmp.dir.realPathFileAlloc(io, "plugins", a);
+    defer a.free(plugins_dir);
+
+    recover(a, io, plugins_dir);
+    const demo = try tmp.dir.readFileAlloc(io, "plugins/demo/main.lua", a, .limited(64));
+    defer a.free(demo);
+    try std.testing.expectEqualStrings("demo", demo);
+    const other = try tmp.dir.readFileAlloc(io, "plugins/other/main.lua", a, .limited(64));
+    defer a.free(other);
+    try std.testing.expectEqualStrings("current", other);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "plugins/.install", .{}));
 }

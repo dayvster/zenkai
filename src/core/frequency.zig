@@ -68,14 +68,9 @@ pub const FrequencyStore = struct {
         }
 
         const io = std.Io.Threaded.io(std.Io.Threaded.global_single_threaded);
-        const cwd = std.Io.Dir.cwd();
-        var file = std.Io.Dir.createFile(cwd, io, path, .{}) catch {
+        fsutils.writeFileReplacing(io, path, buf.items) catch {
             log.info("failed to save frequency data", .{});
             return;
-        };
-        defer std.Io.File.close(file, io);
-        file.writeStreamingAll(io, buf.items) catch {
-            log.info("failed to write frequency data", .{});
         };
         self.dirty = false;
     }

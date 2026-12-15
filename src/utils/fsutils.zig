@@ -50,6 +50,21 @@ pub fn readFile(allocator: std.mem.Allocator, path: []const u8, max_size: usize)
     return try reader.interface.readAlloc(allocator, size);
 }
 
+/// Writes `data` beside `path` and renames it over the original, so a crash mid-write
+/// leaves the old file rather than a cut-off one.
+pub fn writeFileReplacing(io: std.Io, path: []const u8, data: []const u8) !void {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp_path = try std.fmt.bufPrint(&buf, "{s}.tmp", .{path});
+    const cwd = std.Io.Dir.cwd();
+    errdefer cwd.deleteFile(io, tmp_path) catch {};
+    {
+        var file = try cwd.createFile(io, tmp_path, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, data);
+    }
+    try cwd.rename(tmp_path, cwd, path, io);
+}
+
 // Creates missing parents too: a fresh account may not have ~/.config yet.
 pub fn makeDir(io: std.Io, path: []const u8) !void {
     try std.Io.Dir.cwd().createDirPath(io, path);
@@ -131,4 +146,30 @@ fn filterExtensions(filename: []const u8, extensions: ?[]const []const u8) bool 
         }
     }
     return false;
+}
+
+test "writeFileReplacing swaps in the whole new file" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "apps.json", .data = "old contents that are longer" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const path = try std.fs.path.join(a, &.{ root, "apps.json" });
+    defer a.free(path);
+
+    try writeFileReplacing(io, path, "new");
+    const got = try tmp.dir.readFileAlloc(io, "apps.json", a, .limited(64));
+    defer a.free(got);
+    try std.testing.expectEqualStrings("new", got);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "apps.json.tmp", .{}));
+
+    // A failed write leaves the old file alone.
+    const missing = try std.fs.path.join(a, &.{ root, "gone", "apps.json" });
+    defer a.free(missing);
+    try std.testing.expectError(error.FileNotFound, writeFileReplacing(io, missing, "x"));
+    const kept = try tmp.dir.readFileAlloc(io, "apps.json", a, .limited(64));
+    defer a.free(kept);
+    try std.testing.expectEqualStrings("new", kept);
 }

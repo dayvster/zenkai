@@ -999,7 +999,7 @@ pub const PluginManager = struct {
         var iter = dir.iterate();
         while (true) {
             const entry = iter.next(io) catch break orelse break;
-            if (entry.kind != .directory) continue;
+            if (entry.kind != .directory or std.mem.eql(u8, entry.name, registry.work_dir)) continue;
             const filtered = if (plugin_filter.len > 0) blk: {
                 var matched = false;
                 for (plugin_filter) |name| {

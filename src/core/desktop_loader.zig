@@ -95,10 +95,7 @@ pub fn saveCache(allocator: std.mem.Allocator, items: []const ui.ListItem) void 
     const path = cachePath(allocator) catch return;
     defer allocator.free(path);
     const io = std.Io.Threaded.io(std.Io.Threaded.global_single_threaded);
-    const cwd = std.Io.Dir.cwd();
-    var file = std.Io.Dir.createFile(cwd, io, path, .{}) catch return;
-    defer std.Io.File.close(file, io);
-    file.writeStreamingAll(io, json) catch {};
+    fsutils.writeFileReplacing(io, path, json) catch {};
 }
 
 pub const Error = error{ LoadFailed, ScanFailed };

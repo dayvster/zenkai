@@ -54,6 +54,7 @@ fn pluginsDir(gpa: std.mem.Allocator) ![]u8 {
 fn execute(gpa: std.mem.Allocator, io: std.Io, out: *Output, cmd: Command, index_location: []const u8, names: []const []const u8) !bool {
     const dir = try pluginsDir(gpa);
     defer gpa.free(dir);
+    registry.recover(gpa, io, dir);
     var fetcher: registry.Fetcher = .{ .allocator = gpa, .io = io };
     defer fetcher.deinit();
 
