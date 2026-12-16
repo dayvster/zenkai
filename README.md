@@ -4,6 +4,15 @@
 
 # zenkai
 
+<p align="center">
+  <a href="https://github.com/dayvster/zenkai/releases/latest"><img src="https://img.shields.io/github/v/release/dayvster/zenkai?label=release" alt="Latest release" /></a>
+  <a href="https://github.com/dayvster/zenkai/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/dayvster/zenkai/release.yml?label=release%20build" alt="Release build" /></a>
+  <a href="https://github.com/dayvster/zenkai/releases"><img src="https://img.shields.io/github/downloads/dayvster/zenkai/total" alt="Downloads" /></a>
+  <a href="https://aur.archlinux.org/packages/zenkai-bin"><img src="https://img.shields.io/aur/version/zenkai-bin?label=AUR%20zenkai-bin" alt="AUR zenkai-bin" /></a>
+  <a href="https://ziglang.org/download/"><img src="https://img.shields.io/badge/Zig-0.16-f7a41d?logo=zig&logoColor=white" alt="Zig 0.16" /></a>
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational" alt="Linux and Windows" />
+  <a href="LICENCE.md"><img src="https://img.shields.io/github/license/dayvster/zenkai" alt="GPL-3.0 licence" /></a>
+</p>
 
 A fast app launcher for Linux and Windows. Written in Zig with Qt6.
 
@@ -15,7 +24,7 @@ Thanks to [rcalixte](https://github.com/rcalixte) for [libqt6zig](https://github
 
 ## Preview
 <p align="center">
-<img width="450"  alt="image" src="https://github.com/user-attachments/assets/3297778a-7a09-4b76-9f77-9d401f7d048a" />
+<img width="450" alt="zenkai with the dark theme" src="screenshots/dark.png" />
 </p>
 
 - [Requirements](#requirements)
@@ -172,7 +181,7 @@ Name one of the 66 built-in themes or point at a `.qss` file. See [screenshots](
 Uses an icon grid with a pill-shaped search bar:
 
 <p align="center">
-<img width="450" alt="launchpad" src="screenshots/launchpad-cropped.png" />
+<img width="450" alt="launchpad" src="screenshots/launchpad.png" />
 </p>
 
 ### `--fullscreen`
