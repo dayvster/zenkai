@@ -1,0 +1,144 @@
+name: Release
+
+# Builds the release files and attaches them to the GitHub release.
+#
+# - Pushing a tag like v1.8 builds that tag and creates or updates its release.
+# - "Run workflow" with a tag rebuilds an existing tag and attaches the files to
+#   its release, replacing files with the same names. Useful for older releases.
+# - Pull requests that touch this workflow build everything without uploading.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build, for example v1.7"
+        required: true
+      upload:
+        description: "Attach the files to the tag's release"
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/release/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The tag to build. Pull requests build their own head under a placeholder version.
+  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || (github.event_name == 'pull_request' && 'v0.0.0-pr' || github.ref_name) }}
+  REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
+
+jobs:
+  linux-arch:
+    name: Linux tarball and Arch package
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git qt6-base qt6-svg libunwind
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}", path: src }
+      - uses: actions/checkout@v4
+        with: { path: ci, sparse-checkout: ".github/release\nassets" }
+      - id: zig
+        run: echo "version=$(sed -n 's/.*minimum_zig_version = "\(.*\)".*/\1/p' src/build.zig.zon)" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@v2
+        with: { version: "${{ steps.zig.outputs.version }}", use-cache: false }
+      - run: bash ci/.github/release/linux-arch.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-arch, path: dist/*, if-no-files-found: error }
+
+  linux-deb:
+    name: Debian package and AppImage
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl xz-utils file \
+            gcc g++ pkg-config libunwind-dev qt6-base-dev qt6-base-dev-tools libqt6svg6-dev \
+            qt6-wayland qt6-svg-plugins dpkg-dev
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}", path: src }
+      - uses: actions/checkout@v4
+        with: { path: ci, sparse-checkout: ".github/release\nassets" }
+      - id: zig
+        run: echo "version=$(sed -n 's/.*minimum_zig_version = "\(.*\)".*/\1/p' src/build.zig.zon)" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@v2
+        with: { version: "${{ steps.zig.outputs.version }}", use-cache: false }
+      - run: bash ci/.github/release/linux-deb.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-deb, path: dist/*, if-no-files-found: error }
+
+  macos:
+    name: macOS app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}", path: src }
+      - uses: actions/checkout@v4
+        with: { path: ci, sparse-checkout: ".github/release\nassets" }
+      - id: zig
+        run: echo "version=$(sed -n 's/.*minimum_zig_version = "\(.*\)".*/\1/p' src/build.zig.zon)" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@v2
+        with: { version: "${{ steps.zig.outputs.version }}", use-cache: false }
+      - run: bash ci/.github/release/macos.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist/*, if-no-files-found: error }
+
+  windows:
+    name: Windows zip
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}", path: src }
+      - uses: actions/checkout@v4
+        with: { path: ci, sparse-checkout: ".github/release\nassets" }
+      - id: zig
+        run: echo "version=$(sed -n 's/.*minimum_zig_version = "\(.*\)".*/\1/p' src/build.zig.zon)" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@v2
+        with: { version: "${{ steps.zig.outputs.version }}", use-cache: false }
+      # libqt6zig looks for Qt in C:/Qt/6.8.3/llvm-mingw_64.
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_llvm_mingw
+          dir: "C:\\"
+          cache: true
+      - run: bash ci/.github/release/windows.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/*, if-no-files-found: error }
+
+  release:
+    name: Attach to release
+    # Upload whatever built, so one broken platform doesn't hold back the others.
+    if: ${{ always() && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.upload) }}
+    needs: [linux-arch, linux-deb, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: |
+          set -euo pipefail
+          cd dist
+          ls -la
+          sha256sum zenkai-* > "zenkai-$TAG-SHA256SUMS.txt"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          gh release upload "$TAG" ./* --clobber
