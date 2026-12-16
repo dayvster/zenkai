@@ -7,11 +7,9 @@
 <p align="center">
   <a href="https://github.com/dayvster/zenkai/releases/latest"><img src="https://img.shields.io/github/v/release/dayvster/zenkai?label=release" alt="Latest release" /></a>
   <a href="https://github.com/dayvster/zenkai/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/dayvster/zenkai/release.yml?label=release%20build" alt="Release build" /></a>
-  <a href="https://github.com/dayvster/zenkai/releases"><img src="https://img.shields.io/github/downloads/dayvster/zenkai/total" alt="Downloads" /></a>
   <a href="https://aur.archlinux.org/packages/zenkai-bin"><img src="https://img.shields.io/aur/version/zenkai-bin?label=AUR%20zenkai-bin" alt="AUR zenkai-bin" /></a>
   <a href="https://ziglang.org/download/"><img src="https://img.shields.io/badge/Zig-0.16-f7a41d?logo=zig&logoColor=white" alt="Zig 0.16" /></a>
-  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational" alt="Linux and Windows" />
-  <a href="LICENCE.md"><img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="GPL-3.0 licence" /></a>
+  <a href="LICENCE.md"><img src="https://img.shields.io/github/license/dayvster/zenkai" alt="GPL-3.0 licence" /></a>
 </p>
 
 A fast app launcher for Linux and Windows. Written in Zig with Qt6.
@@ -24,7 +22,7 @@ Thanks to [rcalixte](https://github.com/rcalixte) for [libqt6zig](https://github
 
 ## Preview
 <p align="center">
-<img width="450" alt="zenkai with the dark theme" src="screenshots/dark.png" />
+<img width="600" alt="zenkai searching for &quot;st&quot;" src="screenshots/launcher.png" />
 </p>
 
 - [Requirements](#requirements)
@@ -1115,3 +1113,7 @@ api.close() -- request closing after on_open, including for NoReturn results
 local ms = api.now() -- Unix time in milliseconds (the sandbox has no `os`)
 api.open_settings() -- open the settings window in a new process; returns true when started
 ```
+
+## Licence
+
+Copyright (C) 2026 Dayvi Schuster. zenkai is free software, released under the [GNU General Public License v3.0](LICENCE.md).
