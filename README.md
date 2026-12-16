@@ -9,7 +9,7 @@
   <a href="https://github.com/dayvster/zenkai/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/dayvster/zenkai/release.yml?label=release%20build" alt="Release build" /></a>
   <a href="https://aur.archlinux.org/packages/zenkai-bin"><img src="https://img.shields.io/aur/version/zenkai-bin?label=AUR%20zenkai-bin" alt="AUR zenkai-bin" /></a>
   <a href="https://ziglang.org/download/"><img src="https://img.shields.io/badge/Zig-0.16-f7a41d?logo=zig&logoColor=white" alt="Zig 0.16" /></a>
-  <a href="LICENCE.md"><img src="https://img.shields.io/github/license/dayvster/zenkai" alt="GPL-3.0 licence" /></a>
+  <a href="LICENCE.md"><img src="https://img.shields.io/github/license/dayvster/zenkai?label=licence" alt="GPL-3.0 licence" /></a>
 </p>
 
 A fast app launcher for Linux and Windows. Written in Zig with Qt6.
